@@ -1,0 +1,45 @@
+{
+  "name": "smarthire-ai-frontend",
+  "version": "0.1.0-staging",
+  "private": true,
+  "engines": {
+    "node": ">=20.18.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 3000",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 3000",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "package:local": "node scripts/package-local.mjs"
+  },
+  "dependencies": {
+    "@supabase/ssr": "0.6.1",
+    "@supabase/supabase-js": "2.49.4",
+    "clsx": "2.1.1",
+    "lucide-react": "0.511.0",
+    "next": "15.3.4",
+    "pg": "8.16.3",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "recharts": "2.15.3",
+    "tailwind-merge": "3.3.0",
+    "zod": "3.24.4"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.18",
+    "@types/pg": "8.15.4",
+    "@types/react": "19.1.4",
+    "@types/react-dom": "19.1.4",
+    "autoprefixer": "10.4.21",
+    "eslint": "9.27.0",
+    "eslint-config-next": "15.3.4",
+    "postcss": "8.5.3",
+    "tailwindcss": "3.4.17",
+    "typescript": "5.8.3",
+    "vitest": "3.1.4"
+  }
+}

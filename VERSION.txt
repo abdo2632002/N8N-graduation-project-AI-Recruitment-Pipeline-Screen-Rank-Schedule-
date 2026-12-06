@@ -1,0 +1,6 @@
+SmartHire AI — Staging Web Application
+Version: 0.1.0-staging
+Release Date: 2026-12-07
+Target Runtime: Node.js >=20.18.0 (Recommended: Node.js 22 LTS) + npm
+Local URL: http://127.0.0.1:3000
+Backend Reference: 18 Supabase Tables (4 Schemas), 16 n8n Workflows (28 POST Webhooks + WF-SYS-01)
