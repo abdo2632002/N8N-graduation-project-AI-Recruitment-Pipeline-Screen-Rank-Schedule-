@@ -13,6 +13,10 @@ A complete Next.js App Router + TypeScript + Tailwind CSS recruitment platform i
 3. **Start locally:** Double-click `START_WINDOWS.cmd` (or run `npm.cmd run dev`) and open `http://localhost:3000`.
 
 ### Full Documentation Guides
+- **Master Handover & Development Checkpoint (Arabic):** [SMART_HIRE_FINAL_HANDOVER_AR.md](./SMART_HIRE_FINAL_HANDOVER_AR.md)
+- **Complete Manual Testing Guide (Arabic):** [MANUAL_TESTING_GUIDE_AR.md](./MANUAL_TESTING_GUIDE_AR.md)
+- **Credential & Auth Setup Guide (Arabic):** [CREDENTIAL_SETUP_AR.md](./CREDENTIAL_SETUP_AR.md)
+- **Latest Sanitized n8n Workflow Exports:** [workflows_latest/EXPORT_MANIFEST_AR.md](./workflows_latest/EXPORT_MANIFEST_AR.md)
 - **Windows Beginner Guide (Arabic):** [INSTALL_AR.md](./INSTALL_AR.md)
 - **Team & Multi-Company Setup (Arabic):** [TEAM_SETUP_AR.md](./TEAM_SETUP_AR.md)
 - **Private GitHub Workflow (Arabic):** [GITHUB_SETUP_AR.md](./GITHUB_SETUP_AR.md)

@@ -1,0 +1,945 @@
+{
+  "name": "WF-09 | Offer Delivery & Acceptance",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "(A) wf-09-deliver: HTML -> PDF (Gotenberg) -> Storage (bucket offers، خاص) -> fn_mark_offer_sent (توكن عشوائي، يُخزَّن هاشه فقط) -> إيميل بالمرفق ورابط الرد.\n(B) wf-09-respond: رد المرشح بالتوكن (بدون JWT) -> accepted/rejected -> WF-10.\n(S) كل ساعة: انتهاء صلاحية العروض.\nأضف Rate limit على wf-09-respond من الـProxy.\n\nV3.1 staging: requires 06_workflow_compatibility.sql, test credentials, private buckets where applicable. Import inactive. No live candidate data.",
+        "height": 340,
+        "width": 520
+      },
+      "id": "79a0f9a1-2662-4cc2-bbfb-3c985d473c9e",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3600,
+        1920
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wf-09-deliver",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "id": "07b83e5e-36fa-4a18-9cdd-0d3a342492a9",
+      "name": "A Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        3904,
+        2304
+      ],
+      "webhookId": "572b5ec5-eda2-441a-b209-51ffebbd7208",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "HcjtRnmNFIDqSUbX",
+          "name": "SmartHire Internal Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst must = (c, m) => { if (!c) throw new Error('INVALID_INPUT: ' + m); };\nconst uuid = (v, n) => { must(typeof v === 'string' && UUID.test(v), n); return v.toLowerCase(); };\nconst str = (v, n, min, max) => { must(typeof v === 'string', n); const s = v.trim(); must(s.length >= min && s.length <= max, n); return s; };\nconst optStr = (v, n, max) => { if (v === undefined || v === null || v === '') return null; return str(v, n, 1, max); };\nconst num = (v, n, min, max) => { must((typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')), n); const x = Number(v); must(Number.isFinite(x) && x >= min && x <= max, n); return x; };\nconst oneOf = (v, n, list) => { must(list.includes(v), n); return v; };\n\nreturn [{ json: { company_id: uuid(b.company_id, 'company_id'), offer_id: uuid(b.offer_id, 'offer_id') } }];\n"
+      },
+      "id": "879c1829-a120-40b3-a09c-2f55a7a2ed2f",
+      "name": "A Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4208,
+        2304
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select o.id as offer_id, o.company_id, o.job_title as title, o.salary, o.currency, o.benefits, o.start_date, o.valid_days, o.terms,\n  cd.id as candidate_id, cd.full_name, cd.email, co.name as company_name\nfrom operational.offers o\njoin operational.applications a on a.id = o.application_id and a.company_id = o.company_id\njoin operational.candidates cd on cd.id = a.candidate_id and cd.company_id = a.company_id\njoin operational.companies co on co.id = o.company_id\nwhere o.id = $1::uuid and o.company_id = $2::uuid and o.offer_status = 'approved'",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('A Validate').first().json.offer_id, $('A Validate').first().json.company_id] }}"
+        }
+      },
+      "id": "7adafc9d-43bc-4bbf-a5df-f946b1c96a1d",
+      "name": "A Context",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        4512,
+        2304
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "Tjf9GCIP0dlgxiAQ",
+          "name": "SmartHire Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const o = $input.first().json;\nconst esc = s => String(s ?? '').replace(/[&<>\"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[ch]));\nconst benefits = (Array.isArray(o.benefits) ? o.benefits : []).map(x => `<li>${esc(x)}</li>`).join('');\nconst html = `<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><style>\nbody{font-family:'Noto Naskh Arabic','Tahoma',sans-serif;line-height:1.9;color:#1a1a1a;padding:40px}\nh1{font-size:22px;border-bottom:2px solid #0b5;padding-bottom:8px}table{border-collapse:collapse;width:100%;margin:16px 0}\ntd{border:1px solid #ccc;padding:8px}td:first-child{background:#f4f4f4;width:30%}.f{margin-top:40px;color:#666;font-size:12px}</style></head><body>\n<h1>${esc(o.company_name)} - عرض وظيفي</h1>\n<p>السيد/ة ${esc(o.full_name)} المحترم/ة،</p>\n<p>يسعدنا أن نقدم لكم عرض العمل التالي:</p>\n<table><tr><td>المسمى الوظيفي</td><td>${esc(o.title)}</td></tr>\n<tr><td>الراتب</td><td>${esc(o.salary)} ${esc(o.currency)}</td></tr>\n<tr><td>تاريخ بدء العمل</td><td>${esc(String(o.start_date).slice(0, 10))}</td></tr>\n<tr><td>مدة صلاحية العرض</td><td>${esc(o.valid_days || 7)} أيام من تاريخ الإرسال</td></tr></table>\n${benefits ? '<h3>المزايا</h3><ul>' + benefits + '</ul>' : ''}\n${o.terms ? '<h3>الشروط</h3><p>' + esc(o.terms).replace(/\\n/g, '<br>') + '</p>' : ''}\n<p class=\"f\">للرد على العرض (قبول/رفض) استخدم الرابط المرسل في رسالة البريد الإلكتروني.</p></body></html>`;\nconst bin = await this.helpers.prepareBinaryData(Buffer.from(html, 'utf8'), 'index.html', 'text/html');\nreturn [{ json: { ...o, path: `${o.company_id}/${o.offer_id}.pdf` }, binary: { data: bin } }];"
+      },
+      "id": "9712a167-2d22-4c34-bbe0-3626d80f8960",
+      "name": "A Build Offer HTML",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4800,
+        2304
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://gotenberg:3000/forms/chromium/convert/html",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "files",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          },
+          "timeout": 90000
+        }
+      },
+      "id": "0f442abd-2436-498b-87b6-8e14c288a9eb",
+      "name": "A Gotenberg PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5104,
+        2304
+      ],
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"https://ozmdftyonxydqdzbcawx.supabase.co\" + '/storage/v1/object/offers/' + $('A Build Offer HTML').first().json.path }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/pdf"
+            },
+            {
+              "name": "x-upsert",
+              "value": "true"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "38b63b2a-3aa2-423e-8fcf-a3193be980b7",
+      "name": "A Upload PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5408,
+        2304
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "supabaseApi": {
+          "id": "tucevQyPPWwne04P",
+          "name": "SmartHire Supabase"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select operational.fn_mark_offer_sent($1::uuid,$2::uuid,$3) as r",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('A Validate').first().json.company_id, $('A Validate').first().json.offer_id, $('A Build Offer HTML').first().json.path] }}"
+        }
+      },
+      "id": "70ed743a-a207-4969-977d-22d826eb9e2c",
+      "name": "A Mark Sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        5712,
+        2304
+      ],
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "postgres": {
+          "id": "Tjf9GCIP0dlgxiAQ",
+          "name": "SmartHire Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const o = $('A Build Offer HTML').first().json;\nconst r = $input.first().json.r;\nconst app = \"http://127.0.0.1:3005\";\nconst link = app ? app.replace(/\\/$/, \"\") + \"/offer/\" + r.token : \"\";\nconst esc = s => String(s ?? '').replace(/[&<>\"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[ch]));\nconst html = `<div dir=\"rtl\" style=\"font-family:Tahoma,Arial,sans-serif;line-height:1.9\"><p>السيد/ة ${esc(o.full_name)}،</p>\n<p>يسعدنا إرسال عرض العمل لوظيفة <b>${esc(o.title)}</b> في ${esc(o.company_name)}. تجد العرض مرفقاً بصيغة PDF.</p>\n${link ? `<p>للرد على العرض: <a href=\"${esc(link)}\">اضغط هنا للقبول أو الرفض</a></p>` : \"smart.hire.ai.test@gmail.com\" ? `<p>Staging only: use POST wf-09-respond in Postman with this token: <code>${esc(r.token)}</code>.</p>` : `<p>يرجى التواصل مع مسؤول التوظيف للرد على العرض.</p>`}\n<p style=\"color:#666\">ينتهي العرض بتاريخ ${esc(String(r.expires_at).slice(0, 10))}. هذا الرابط شخصي، لا تشاركه مع أحد.</p></div>`;\nreturn [{ json: { to: o.email, subject: `عرض وظيفي - ${o.title} - ${o.company_name}`, html }, binary: { data: $('A Gotenberg PDF').first().binary.data } }];"
+      },
+      "id": "8ae6bc26-0674-4e01-9173-23d38363d6bb",
+      "name": "A Attach PDF",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6000,
+        2304
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "=smart.hire.ai.test@gmail.com",
+        "toEmail": "=smart.hire.ai.test@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "html": "={{ $json.html }}",
+        "options": {
+          "attachments": "data"
+        }
+      },
+      "id": "ad6a1161-cacf-4906-b43d-6375d54814a8",
+      "name": "A Send Offer Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        6304,
+        2304
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "webhookId": "fb96721c-4601-473c-9673-24bff734cd3b",
+      "credentials": {
+        "smtp": {
+          "id": "2P9zLGxsdZY4uSfy",
+          "name": "SmartHire Gmail SMTP"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://dinner-coexist-devourer.ngrok-free.dev/webhook/wf-13-notify",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('A Validate').first().json.company_id, event: 'offer.sent', recipient_kind: 'role', recipient_ref: 'recruiting', related_id: $('A Validate').first().json.offer_id, data: { title: $('A Context').first().json.title }, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "efd853f5-3762-49d0-8f14-c300d55c0f85",
+      "name": "A Notify Recruiters",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6608,
+        2304
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "HcjtRnmNFIDqSUbX",
+          "name": "SmartHire Internal Auth"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wf-09-respond",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "569c88ad-b240-458d-b27e-b0574fe58fe9",
+      "name": "B Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        3904,
+        2880
+      ],
+      "webhookId": "e095f26d-6772-4dc9-8170-756ad5ee9a64"
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst must = (c, m) => { if (!c) throw new Error('INVALID_INPUT: ' + m); };\nconst uuid = (v, n) => { must(typeof v === 'string' && UUID.test(v), n); return v.toLowerCase(); };\nconst str = (v, n, min, max) => { must(typeof v === 'string', n); const s = v.trim(); must(s.length >= min && s.length <= max, n); return s; };\nconst optStr = (v, n, max) => { if (v === undefined || v === null || v === '') return null; return str(v, n, 1, max); };\nconst num = (v, n, min, max) => { must((typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')), n); const x = Number(v); must(Number.isFinite(x) && x >= min && x <= max, n); return x; };\nconst oneOf = (v, n, list) => { must(list.includes(v), n); return v; };\n\nreturn [{ json: { token: (() => { must(typeof b.token === 'string' && /^[0-9a-f]{64}$/.test(b.token), 'token'); return b.token; })(),\n  response: oneOf(b.response, 'response', ['accepted', 'rejected']) } }];\n"
+      },
+      "id": "31f8016b-c555-4705-a32c-37c89d635ed1",
+      "name": "B Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4208,
+        2880
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst raw = JSON.stringify(e.error !== undefined ? e.error : e);\nconst m = raw.match(/(INVALID_[A-Z_]+|CONFIG_ENV_DENIED|CV_UPLOAD_FAILED|CHECKLIST_INCOMPLETE|FORBIDDEN|NOT_FOUND|DUPLICATE|SLOT_CONFLICT|OVER_BUDGET|PENDING_ITEMS|NOT_PENDING_APPROVER|JOB_NOT_OPEN|SELF_APPROVAL|NOT_READY)/);\nlet code = /access to env vars denied/i.test(raw) ? 'CONFIG_ENV_DENIED' : m ? m[1] : (/401|403|Unauthorized|Forbidden|JWT/i.test(raw) ? 'UNAUTHORIZED' : 'INTERNAL_ERROR');\nconst map = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, DUPLICATE: 409, SLOT_CONFLICT: 409, SELF_APPROVAL: 403,\n  PENDING_ITEMS: 409, OVER_BUDGET: 422, JOB_NOT_OPEN: 422, NOT_PENDING_APPROVER: 409, NOT_READY: 409, CONFIG_ENV_DENIED: 500, CV_UPLOAD_FAILED: 502, CHECKLIST_INCOMPLETE: 409, INTERNAL_ERROR: 500 };\n// لا نُرجع تفاصيل SQL للعميل: فقط الكود\nreturn [{ json: { error: code, status: map[code] || 422 } }];\n"
+      },
+      "id": "475a1c59-d8c9-4fb5-ab34-f0c67debdd60",
+      "name": "B Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4800,
+        3104
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: $json.error } }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      },
+      "id": "b3943438-e9a4-43b8-8dd8-ea0a68c00486",
+      "name": "B Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        5104,
+        3104
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select operational.fn_offer_response($1,$2) as r",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('B Validate').first().json.token, $('B Validate').first().json.response] }}"
+        }
+      },
+      "id": "e38d8327-6c89-492b-8016-9ecc82d89c6c",
+      "name": "B Offer Response",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        4800,
+        2880
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "Tjf9GCIP0dlgxiAQ",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: ['accepted','rejected'].includes($('B Offer Response').first().json.r.status), status: $('B Offer Response').first().json.r.status } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "72ba3827-6966-4ae9-8239-d1af5ddb4760",
+      "name": "B Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        5104,
+        2880
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "id": "b258385b-cf09-427b-81ee-97af8872426c",
+                    "leftValue": "={{ $('B Offer Response').first().json.r.status }}",
+                    "rightValue": "accepted",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "accepted"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "id": "eb501ee5-e85e-4e43-a045-5beeadefd4f8",
+                    "leftValue": "={{ $('B Offer Response').first().json.r.status }}",
+                    "rightValue": "rejected",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "rejected"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "09377f26-7f79-4b26-bbc4-7ff9c6870b32",
+      "name": "B Switch",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        5408,
+        2880
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://dinner-coexist-devourer.ngrok-free.dev/webhook/wf-13-notify",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('B Offer Response').first().json.r.company_id, event: 'offer.accepted', recipient_kind: 'role', recipient_ref: 'recruiting', related_id: $('B Offer Response').first().json.r.offer_id, data: {}, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "64bf6a0a-3ef7-4251-8ea5-10d4971c4197",
+      "name": "B Notify Accepted",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5712,
+        2784
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "HcjtRnmNFIDqSUbX",
+          "name": "SmartHire Internal Auth"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://dinner-coexist-devourer.ngrok-free.dev/webhook/wf-10-start",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('B Offer Response').first().json.r.company_id, application_id: $('B Offer Response').first().json.r.application_id }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "fd6a8e61-c0a2-4d3b-82a6-96ecfdcc961d",
+      "name": "B Call WF-10",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6000,
+        2784
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "HcjtRnmNFIDqSUbX",
+          "name": "SmartHire Internal Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://dinner-coexist-devourer.ngrok-free.dev/webhook/wf-13-notify",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('B Offer Response').first().json.r.company_id, event: 'offer.rejected', recipient_kind: 'role', recipient_ref: 'recruiting', related_id: $('B Offer Response').first().json.r.offer_id, data: {}, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "87327763-7c3e-4c80-9050-4c67ef421404",
+      "name": "B Notify Rejected",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5712,
+        3024
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "HcjtRnmNFIDqSUbX",
+          "name": "SmartHire Internal Auth"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "id": "19182162-d580-4794-ae73-68eb5cb1ffcf",
+      "name": "S Hourly",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        3904,
+        3440
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select * from operational.fn_expire_offers()",
+        "options": {}
+      },
+      "id": "0e58fb5c-a18e-4dad-9eb4-bf187c08901e",
+      "name": "S Expire Offers",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        4208,
+        3440
+      ],
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "postgres": {
+          "id": "Tjf9GCIP0dlgxiAQ",
+          "name": "SmartHire Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://dinner-coexist-devourer.ngrok-free.dev/webhook/wf-13-notify",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $json.company_id, event: 'offer.expired', recipient_kind: 'role', recipient_ref: 'recruiting', related_id: $json.offer_id, data: {}, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "40a5b17f-7fc6-41c6-9c2f-86c20e354c02",
+      "name": "S Notify Expired",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4512,
+        3440
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "HcjtRnmNFIDqSUbX",
+          "name": "SmartHire Internal Auth"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select automation.fn_log_event($1::uuid,'offer.delivery_failed','offers',$2::uuid,'{}'::jsonb,null) as ok",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('A Validate').first().json.company_id, $('A Validate').first().json.offer_id] }}"
+        }
+      },
+      "id": "3bd79530-bd70-418e-94f6-48af22ff6ad4",
+      "name": "A Log Delivery Failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        6560,
+        2608
+      ],
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "postgres": {
+          "id": "Tjf9GCIP0dlgxiAQ",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "throw new Error('OFFER_DELIVERY_FAILED: offer state is sent but SMTP delivery not confirmed; inspect execution before resending');"
+      },
+      "id": "e5087db5-3084-422f-8a87-7f77582a26fc",
+      "name": "A Raise Delivery Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6864,
+        2608
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item=$input.first();\nif (!item || !item.json.offer_id) throw new Error(\"NOT_FOUND: A Context\");\nreturn [item];"
+      },
+      "id": "febf7f5c-427b-4b26-bc1b-d3a6a38123fe",
+      "name": "Require A Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4640,
+        2128
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "A Webhook": {
+      "main": [
+        [
+          {
+            "node": "A Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Validate": {
+      "main": [
+        [
+          {
+            "node": "A Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Context": {
+      "main": [
+        [
+          {
+            "node": "Require A Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Build Offer HTML": {
+      "main": [
+        [
+          {
+            "node": "A Gotenberg PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Gotenberg PDF": {
+      "main": [
+        [
+          {
+            "node": "A Upload PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Upload PDF": {
+      "main": [
+        [
+          {
+            "node": "A Mark Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Mark Sent": {
+      "main": [
+        [
+          {
+            "node": "A Attach PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Attach PDF": {
+      "main": [
+        [
+          {
+            "node": "A Send Offer Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Send Offer Email": {
+      "main": [
+        [
+          {
+            "node": "A Notify Recruiters",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Log Delivery Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Webhook": {
+      "main": [
+        [
+          {
+            "node": "B Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Format Error": {
+      "main": [
+        [
+          {
+            "node": "B Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Validate": {
+      "main": [
+        [
+          {
+            "node": "B Offer Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Offer Response": {
+      "main": [
+        [
+          {
+            "node": "B Respond",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Respond": {
+      "main": [
+        [
+          {
+            "node": "B Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Switch": {
+      "main": [
+        [
+          {
+            "node": "B Notify Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Notify Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Notify Accepted": {
+      "main": [
+        [
+          {
+            "node": "B Call WF-10",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "S Hourly": {
+      "main": [
+        [
+          {
+            "node": "S Expire Offers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "S Expire Offers": {
+      "main": [
+        [
+          {
+            "node": "S Notify Expired",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Log Delivery Failure": {
+      "main": [
+        [
+          {
+            "node": "A Raise Delivery Failure",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Raise Delivery Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Require A Context": {
+      "main": [
+        [
+          {
+            "node": "A Build Offer HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "BeQNft77lg4s782u",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "b6486c36-6a2b-4af9-81cf-2839fd5e4447",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "da1b31ec23ebf4decaf0edd12491457ad3dc50aff21b1528b7b338c4869ad81e"
+  },
+  "nodeGroups": [],
+  "id": "pwXgsWmnE9nncalz",
+  "tags": []
+}

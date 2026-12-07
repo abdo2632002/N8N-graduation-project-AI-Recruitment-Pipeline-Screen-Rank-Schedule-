@@ -1,55 +1,57 @@
-# SmartHire AI — Verification & Live Integration Test Results
+# SmartHire AI — Verification & Live Integration Test Results (Handover Checkpoint)
 
-**Version:** `0.1.0-staging`  
-**Last Verified:** `2026-12-07`  
-**Active Staging Tenant Tested:** NovaTech Egypt (`78ccc173-460a-4014-b0aa-212ce9de2de7`)
+**Version:** `0.2.0-staging`  
+**Checkpoint Date:** `2026-12-07`  
+**Active Staging Tenant:** NovaTech Egypt (`78ccc173-460a-4014-b0aa-212ce9de2de7`)
+
+> **Strict Honesty Policy:** Workflows and components are marked **`PASSED`** ONLY when their complete business operation and database/external side effects were verified live. Anything only configured, probed, or blocked is marked **`PARTIALLY TESTED`**, **`BLOCKED`**, **`FAILED`**, or **`NOT TESTED`**.
 
 ---
 
-## 1. Automated & Build Verification
+## 1. Build, Static Analysis, Unit Tests & Packaging
 
-| Check | Command / Target | Result | Evidence |
+| Check | Command | Status | Verified Result |
 |---|---|---|---|
-| TypeScript Strict Typecheck | `npm.cmd run typecheck` | **PASSED** | 0 errors |
+| TypeScript Strict Check | `npm.cmd run typecheck` | **PASSED** | `0` errors across all 37 Next.js routes & libraries |
 | ESLint | `npm.cmd run lint` | **PASSED** | `✔ No ESLint warnings or errors` |
-| Automated Unit & Negative Tests | `npm.cmd test` | **PASSED (27/27)** | `validators.test.ts` (12), `permissions-and-security.test.ts` (7), `gateway.test.ts` (8) |
-| Production Build | `npm.cmd run build` | **PASSED** | 37 routes + middleware compiled cleanly in 3.0s–5.0s |
-| Clean ZIP Extraction (Path with Spaces) | `SmartHire_AI_Local_Setup.zip` -> `npm.cmd ci` + `lint` + `typecheck` + `test` + `build` | **PASSED** | 106 sanitized files, 0 secrets/certs leaked, 469 packages installed, 27/27 tests passed, build succeeded |
+| Vitest Automated Suite | `npm.cmd test` | **PASSED (27/27)** | `validators.test.ts` (12), `permissions-and-security.test.ts` (7), `gateway.test.ts` (8) |
+| Next.js Production Build | `npm.cmd run build` | **PASSED** | All 24 pages + 13 API routes + `middleware.ts` compiled cleanly |
+| Secret Scan | `node secret-scan.mjs` | **PASSED** | `0` leaked keys, passwords, private certs, or session JWTs |
 
 ---
 
-## 2. Live Connectivity & Browser Verification (With Migrated `.env.local` + `prod-ca-2021.crt`)
+## 2. Live Infrastructure & Frontend Connectivity Checks
 
-| Component | Result | Verified Evidence |
+| Target | Status | Verified Evidence |
 |---|---|---|
-| PostgreSQL Pooler TLS + CA (`prod-ca-2021.crt`) | **PASSED** | Connected as `n8n_worker` with `rejectUnauthorized: true`. Verified NovaTech Egypt (3 active members, 4 departments, 5 requisitions, 4 published postings, 1 candidate, 1 application, 1 resume, 8 failed notifications). |
-| Supabase Auth Endpoint | **PASSED** | `GET /auth/v1/settings` returned `HTTP 200`. |
-| System Health UI (`/health`) | **PASSED** | Browser verified `PostgreSQL Read Connection (TLS + CA): Present`, Supabase/DB/n8n/Company IDs `Present`, `N8N_PORTAL_*` & `N8N_INTERNAL_*` honestly shown `Missing`, 0 secrets leaked. |
-| Login UI (`/login`) + Auth Guard | **PASSED** | Browser verified `/dashboard` redirects to `/login`, quick-fill buttons work, input icon padding fixed (`globals.css` `@layer components`), zero console errors. |
-| Live Career Portal (`/careers` & `/careers/[postingId]`) | **PASSED (after RSC fix)** | Initial live browser test caught `formatDate()` called from `"use client"` inside Server Component (`HTTP 500`). Fixed by moving formatters to server-safe `src/lib/format.ts` + adding `pg` date string parsers; re-verified live in browser: all **4 live NovaTech Egypt postings** and CV application form load with `HTTP 200` and `0` console errors. |
-| Live NovaTech SQL Views & Functions (11 checks) | **PASSED (11/11)** | Verified live against NovaTech Egypt: `reporting.vw_company_overview`, `vw_job_overview`, `vw_candidate_360`, `vw_application_details`, `fn_report_kpis` (90d), `analytics.fact_applications`, `fn_requisition_closure_check`, `fn_ready_to_hire_check`, `fn_aggregate_feedback`, `requisition_approvals`, `application_stage_history`. |
-| Live Local API Security Guards (`http://127.0.0.1:3005`) | **PASSED (4/4)** | `GET /api/health` -> `200` (`ok:true`, `database.connected:true`); unauth `POST /api/workflows/wf-14-report` -> `401 UNAUTHORIZED`; non-allowlisted `POST /api/workflows/hacked-route` -> `404 UNKNOWN_WORKFLOW`; non-existent offer token `POST /api/public/offer/respond` -> `404 NOT_FOUND`. |
-| All 28 Live n8n Webhooks Probe | **ALL 28 PUBLISHED & ACTIVE** | Probed `https://dinner-coexist-devourer.ngrok-free.dev/webhook/*` with empty `{}` (zero side effects): 0 `404`s! All 15 JWT/Token routes returned `422 INVALID_INPUT`; all 13 Portal/Internal routes returned `403 Authorization data is wrong!`. |
+| Supabase PostgreSQL (`pg` + TLS + `prod-ca-2021.crt`) | **PASSED** | Connected as `n8n_worker` with `rejectUnauthorized: true`. Verified 11/11 NovaTech views, tables, and SQL functions (`vw_company_overview`, `vw_job_overview`, `vw_candidate_360`, `vw_application_details`, `fn_report_kpis`, `fact_applications`, `fn_requisition_closure_check`, `fn_ready_to_hire_check`, `fn_aggregate_feedback`, `requisition_approvals`, `application_stage_history`). |
+| Supabase Auth Endpoint | **PASSED** | `GET https://ozmdftyonxydqdzbcawx.supabase.co/auth/v1/settings` → `HTTP 200`. |
+| Local Frontend Public Pages (`http://127.0.0.1:3005`) | **PASSED** | `/`, `/login`, `/health` (`database.connected: true`), `/careers` (4 live NovaTech jobs), `/careers/4616aec0-d9fe-4a35-973d-1ddf0735cba1`, `/offer/<token>` (`404` invalid token guard), `/dashboard` (`307 -> /login` auth guard), Arabic RTL + Dark/Light toggles (`0` console errors). |
+| Local API Security Guards | **PASSED** | `/api/health` (`200`), unauthenticated `/api/workflows/wf-14-report` (`401`), unknown `/api/workflows/invalid` (`404`), invalid `/api/public/offer/respond` (`404`). |
+| FreeLLMAPI Backend (`http://127.0.0.1:3001` / `host.docker.internal:3001`) | **PARTIALLY TESTED** | Verified `/v1/messages` (Anthropic format), `/v1/models`, `/v1/chat/completions` active; enumerated **54 live models** through n8n `SmartHire FreeLLM AI` (`VxFY1x4af6Eophlx`). Actual `WF-03`/`WF-07` inference not yet executed. |
+| Gmail SMTP (`SmartHire Gmail SMTP` / `WF-13`) | **PASSED** | PostgreSQL `automation.notification_delivery` row `04e5e4b0-c99a-4518-ae73-71c7d269e777` verified `status = 'sent'` at `2026-12-07T01:01:00.581Z`; owner confirmed 5 Arabic reminder emails arrived in `smart.hire.ai.test@gmail.com` at 03:00. |
+| Google Calendar OAuth (`WF-05`) | **NOT TESTED** | Placeholders replaced (`primary`, `smart.hire.ai.test@gmail.com`) and published; live FreeBusy/Event creation not yet executed. |
+| Gotenberg PDF (`http://gotenberg:3000`) | **NOT TESTED** | Placeholder replaced; container reachability from n8n not yet verified. |
 
 ---
 
-## 3. All 16 n8n Workflows — Live Readiness & Test Status (NovaTech Egypt Only)
+## 3. All 16 Workflows — Official Classification at Handover Checkpoint
 
-| Workflow | Webhook Endpoint(s) | Live Registration Probe | End-to-End Execution Status | Blocker / Notes |
+| Workflow | Live n8n ID | Webhook(s) | Classification | Verified Evidence & Exact Stopping Reason |
 |---|---|---|---|---|
-| **WF-01** | `wf-01-create-requisition`, `wf-01-decide-requisition` | **LIVE (HTTP 422 on `{}`)** | Ready for interactive UI test | Sign in at `/login` with real `admin@example.test` / `hr@example.test` password (5 requisitions & 4 published postings already confirmed in live DB). |
-| **WF-02** | `wf-02-candidate-apply` | **LIVE (HTTP 403 Auth enforced)** | **BLOCKED (Missing Portal Key)** | Add `N8N_PORTAL_HEADER_NAME` + `N8N_PORTAL_KEY` to `frontend/.env.local`. |
-| **WF-03** | `wf-03-screen-cv` | **LIVE (HTTP 403 Auth enforced)** | **BLOCKED (Internal Key + Placeholder Bug)** | Needs `N8N_INTERNAL_KEY` + fix `"__SMARTHIRE_ANTHROPIC_MODEL__"` placeholder in live n8n `WF-03` (confirmed in live DB on Mariam Hassan's app). |
-| **WF-04** | `wf-04-prepare` (403), `wf-04-list` (422), `wf-04-decide` (422) | **LIVE (3/3)** | `list`/`decide` ready after login; `prepare` needs Internal Key | Mariam Hassan (`under_review`) is ready in live DB for shortlist testing! |
-| **WF-05** | `wf-05-propose` (403), `wf-05-manage` (422) | **LIVE (2/2)** | `manage` ready after login; `propose` needs Internal Key + Calendar redirect check | Verify staging calendar redirection before enabling `ENABLE_INTERNAL_TESTS=true`. |
-| **WF-06** | `wf-06-request` (403), `wf-06-submit` (422) | **LIVE (2/2)** | `submit` ready after login; `request` needs Internal Key | Matches exact `/interviews/[id]/feedback` URL. |
-| **WF-07** | `wf-07-prepare` (403), `wf-07-decide` (422) | **LIVE (2/2)** | `decide` ready after login; `prepare` needs Internal Key | Check `__SMARTHIRE_ANTHROPIC_MODEL__` in live n8n `WF-07`. |
-| **WF-08** | `wf-08-draft` (403), `wf-08-create` (422), `wf-08-decide` (422) | **LIVE (3/3)** | `create`/`decide` ready after login; `draft` needs Internal Key | Enforces budget cap (`<= budget`), matching currency (`EGP`), non-self admin approval. |
-| **WF-09** | `wf-09-deliver` (403), `wf-09-respond` (422) | **LIVE (2/2)** | `respond` ready on `/offer/[token]`; `deliver` needs Internal Key + SMTP/Gotenberg check | UI detects `offer.delivery_failed` honestly. |
-| **WF-10** | `wf-10-start` (403), `wf-10-upload` (422), `wf-10-review` (422) | **LIVE (3/3)** | `upload`/`review` ready after login; `start` needs Internal Key | Magic-byte validation verified in unit tests. |
-| **WF-11** | `wf-11-check` (403), `wf-11-confirm` (422) | **LIVE (2/2)** | `confirm` ready after login; `check` needs Internal Key | Requires accepted offer, passed check, `identity` & `education` docs. |
-| **WF-12** | `wf-12-evaluate` (403), `wf-12-close` (422) | **LIVE (2/2)** | `close` ready after login; `evaluate` needs Internal Key | `force: true` enforced admin-only. |
-| **WF-13** | `wf-13-notify` (403) | **LIVE (HTTP 403 Auth enforced)** | **BLOCKED (Internal Key + SMTP Failures)** | Live DB shows `8 failed / 0 sent` for NovaTech — inspect n8n SMTP credentials/placeholders before enabling. |
-| **WF-14** | `wf-14-report` (422) | **LIVE (HTTP 422 on `{}`)** | Ready immediately after login | Sign in as `admin@example.test` or `hr@example.test` and click **Run Live Report** on `/reports`. |
-| **WF-SVC-01** | `svc-01-transition` (403) | **LIVE (HTTP 403 Auth enforced)** | Needs Internal Key + `ENABLE_INTERNAL_TESTS=true` | Admin Diagnostics only (`/diagnostics`). |
-| **WF-SYS-01** | *(No HTTP webhook — Error Trigger)* | N/A | Verify attached as Error Workflow in n8n UI | Displayed read-only in `/diagnostics`. |
+| **WF-01** Job Requisition Management | `32XGyvml4OtiJx3x` | `wf-01-create-requisition`, `wf-01-decide-requisition` | **PARTIALLY TESTED** | Webhook active (`422` on empty `{}`), `errorWorkflow` linked, 5 historical NovaTech requisitions & 4 postings verified in DB; not executed through new frontend in this session (no active staff login in integrated browser). |
+| **WF-02** Candidate Registration | `AuTD7s5CrucMlN4x` | `wf-02-candidate-apply` | **BLOCKED** | Tested live via new frontend `/careers/4616aec0-d9fe-4a35-973d-1ddf0735cba1` with `Omar_Khaled_CV.pdf` → failed with `HTTP 403 Authorization data is wrong!` because `N8N_PORTAL_KEY` in `.env.local` held `__n8n_BLANK_VALUE_...` (`ERR-004`). |
+| **WF-03** CV Parsing & AI Screening | `V2JyLP4DJRwuIS5Q` | `wf-03-screen-cv` | **BLOCKED** | Repaired & published (`claude-sonnet-4-5`, `:3001/v1/messages`, `120000ms`, dual parser). Live execution blocked by `ERR-004` (`N8N_INTERNAL_KEY` mask). Also note `ERR-007` (import 21-node fix to restore `Call WF-04`). |
+| **WF-04** Candidate Shortlisting | `0beHKDVxI6Rgx5Xi` | `wf-04-prepare`, `wf-04-list`, `wf-04-decide` | **NOT TESTED** | All 3 webhooks active (`403`/`422`/`422`), placeholders replaced & published; awaits staff login + `N8N_INTERNAL_KEY`. Existing app `e8da408a-04e0-4160-8721-2a85f5cea6cc` (`under_review`) is ready for immediate test. |
+| **WF-05** Interview Scheduling | `MEEmBEztUXgNsJEJ` | `wf-05-propose`, `wf-05-manage` | **NOT TESTED** | Both webhooks active, `primary` calendar & `smart.hire.ai.test@gmail.com` configured & published; awaits shortlisted candidate + Google Calendar OAuth live check. |
+| **WF-06** Interview Evaluation | `EvsD3jxHm1MyyubY` | `wf-06-request`, `wf-06-submit` | **NOT TESTED** | Both webhooks active, `http://127.0.0.1:3005` & webhook URLs verified (`0` placeholders); awaits completed interview. |
+| **WF-07** Candidate Decision | `9cMBw3cFN86yXOTE` | `wf-07-prepare`, `wf-07-decide` | **NOT TESTED** | Both webhooks active, `claude-sonnet-4-5` + `:3001/v1/messages` + dual parser configured & published; awaits interview feedback submission. |
+| **WF-08** Offer Management | `pGQbae9bdL7r9BlJ` | `wf-08-draft`, `wf-08-create`, `wf-08-decide` | **NOT TESTED** | All 3 webhooks active, webhook placeholders replaced & published; awaits `hire` decision from `WF-07`. |
+| **WF-09** Offer Delivery & Acceptance | `pwXgsWmnE9nncalz` | `wf-09-deliver`, `wf-09-respond` | **PARTIALLY TESTED** | Both webhooks active; invalid offer token guard on `/api/public/offer/respond` verified (`HTTP 404`); placeholders replaced & published; live PDF/email delivery & acceptance not yet tested (requires approved offer + Gotenberg). |
+| **WF-10** Background Verification | `i33Hp1aUSMlefueQ` | `wf-10-start`, `wf-10-upload`, `wf-10-review` | **NOT TESTED** | All 3 webhooks active, placeholders replaced & published; awaits accepted offer. |
+| **WF-11** Ready To Hire | `rw9XoxueKhhhlCyS` | `wf-11-check`, `wf-11-confirm` | **NOT TESTED** | Both webhooks active (`fn_ready_to_hire_check` verified in SQL); awaits passed background check + `identity` & `education` docs. |
+| **WF-12** Job Closure | `9rw8Toa8RoicMnUi` | `wf-12-evaluate`, `wf-12-close` | **NOT TESTED** | Both webhooks active (`fn_requisition_closure_check` verified in SQL); awaits hire confirmation or admin closure test. |
+| **WF-13** Notifications & Reminders | `GerQh3xUHS9PHJkF` | `wf-13-notify` (+ 09:00 Cron) | **PASSED (Cron + Gmail + DB) / Webhook BLOCKED on Key** | Placeholders repaired & published. **Verified live:** DB row `04e5e4b0-c99a-4518-ae73-71c7d269e777` marked `status = 'sent'` (`2026-12-07T01:01:00.581Z`) + 5 real Arabic emails confirmed in `smart.hire.ai.test@gmail.com`. Direct webhook call needs real `N8N_INTERNAL_KEY`. |
+| **WF-14** Management Reports | `GDG7cqMEKkQ28EZn` | `wf-14-report` (+ Mon 08:00 Cron) | **PARTIALLY TESTED** | Webhook active (`422` on `{}`), `reporting.fn_report_kpis` verified directly in PostgreSQL, email placeholders replaced & published; awaits authenticated click on `/reports`. |
+| **WF-SVC-01** Application Stage Transition | `9DTeFeN9uWH03LHz` | `svc-01-transition` | **BLOCKED** | Webhook active (`403` auth enforced), `errorWorkflow` linked; blocked by `ERR-004` (`N8N_INTERNAL_KEY`) + `ENABLE_INTERNAL_TESTS=false`. |
+| **WF-SYS-01** Global Error Handler | `BeQNft77lg4s782u` | *(Error Trigger)* | **PARTIALLY TESTED** | Linked as `errorWorkflow` on all 15 workflows; `smart.hire.ai.test@gmail.com` replaced pre-fix placeholder (pre-fix Exec `#403` failed with `No recipients defined`); post-fix error trigger not yet fired live. |
