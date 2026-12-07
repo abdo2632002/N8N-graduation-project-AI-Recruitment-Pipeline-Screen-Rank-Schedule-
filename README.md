@@ -19,6 +19,8 @@ A complete Next.js App Router + TypeScript + Tailwind CSS recruitment platform i
 - **Workflow & API Integration Guide:** [API_INTEGRATION_GUIDE.md](./API_INTEGRATION_GUIDE.md) / [WORKFLOW_INTEGRATION.md](./WORKFLOW_INTEGRATION.md)
 - **Verification & Test Results:** [TEST_RESULTS.md](./TEST_RESULTS.md)
 - **Known Issues & Backend Gaps:** [KNOWN_ISSUES.md](./KNOWN_ISSUES.md)
+- **Detailed Error Tracker:** [ERROR_TRACKER.md](./ERROR_TRACKER.md)
+- **n8n FreeLLMAPI & WF-13 Fix Guide:** [N8N_BACKEND_FIX_GUIDE.md](./N8N_BACKEND_FIX_GUIDE.md)
 
 ---
 
