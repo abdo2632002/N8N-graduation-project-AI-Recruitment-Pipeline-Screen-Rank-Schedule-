@@ -1,0 +1,611 @@
+{
+  "name": "WF-01 | Job Requisition Management",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "إنشاء طلب الوظيفة + الموافقات + النشر المشروط.\nمدخلان: (A) wf-01-create-requisition  (B) wf-01-decide-requisition (قرار كل موافِق، بدل Wait node).\nالنشر يتم داخل fn_decide_requisition فقط بعد اكتمال كل الموافقات.\n\nV3.1 staging: requires 06_workflow_compatibility.sql, test credentials, private buckets where applicable. Import inactive. No live candidate data.",
+        "height": 340,
+        "width": 520
+      },
+      "id": "6bcdf8e2-4662-4fa2-bc6d-2310e6920b36",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3840,
+        -208
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wf-01-create-requisition",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a9dcbb7c-3442-4c4e-ac77-6001050dc8b8",
+      "name": "A Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        4144,
+        176
+      ],
+      "webhookId": "c56575a3-edd6-4275-8edc-a9f87b808196"
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst must = (c, m) => { if (!c) throw new Error('INVALID_INPUT: ' + m); };\nconst uuid = (v, n) => { must(typeof v === 'string' && UUID.test(v), n); return v.toLowerCase(); };\nconst str = (v, n, min, max) => { must(typeof v === 'string', n); const s = v.trim(); must(s.length >= min && s.length <= max, n); return s; };\nconst optStr = (v, n, max) => { if (v === undefined || v === null || v === '') return null; return str(v, n, 1, max); };\nconst num = (v, n, min, max) => { must((typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')), n); const x = Number(v); must(Number.isFinite(x) && x >= min && x <= max, n); return x; };\nconst oneOf = (v, n, list) => { must(list.includes(v), n); return v; };\n\nconst approvers = Array.isArray(b.approver_ids) ? b.approver_ids : [];\nmust(approvers.length >= 1 && approvers.length <= 5, 'approver_ids');\nreturn [{ json: {\n  company_id: uuid(b.company_id, 'company_id'), department_id: uuid(b.department_id, 'department_id'),\n  title: str(b.title, 'title', 3, 150), description: str(b.description, 'description', 30, 10000),\n  headcount: (() => { const n=num(b.headcount,'headcount',1,500); must(Number.isInteger(n),'headcount'); return n; })(), budget: num(b.budget, 'budget', 0, 1e12),\n  approver_ids: [...new Set(approvers.map(x => uuid(x, 'approver_id')))] } }];\n"
+      },
+      "id": "5adfc0c1-3610-4c5d-b198-52a6cee131d8",
+      "name": "A Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4448,
+        176
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst raw = JSON.stringify(e.error !== undefined ? e.error : e);\nconst m = raw.match(/(INVALID_[A-Z_]+|CONFIG_ENV_DENIED|CV_UPLOAD_FAILED|CHECKLIST_INCOMPLETE|FORBIDDEN|NOT_FOUND|DUPLICATE|SLOT_CONFLICT|OVER_BUDGET|PENDING_ITEMS|NOT_PENDING_APPROVER|JOB_NOT_OPEN|SELF_APPROVAL|NOT_READY)/);\nlet code = /access to env vars denied/i.test(raw) ? 'CONFIG_ENV_DENIED' : m ? m[1] : (/401|403|Unauthorized|Forbidden|JWT/i.test(raw) ? 'UNAUTHORIZED' : 'INTERNAL_ERROR');\nconst map = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, DUPLICATE: 409, SLOT_CONFLICT: 409, SELF_APPROVAL: 403,\n  PENDING_ITEMS: 409, OVER_BUDGET: 422, JOB_NOT_OPEN: 422, NOT_PENDING_APPROVER: 409, NOT_READY: 409, CONFIG_ENV_DENIED: 500, CV_UPLOAD_FAILED: 502, CHECKLIST_INCOMPLETE: 409, INTERNAL_ERROR: 500 };\n// لا نُرجع تفاصيل SQL للعميل: فقط الكود\nreturn [{ json: { error: code, status: map[code] || 422 } }];\n"
+      },
+      "id": "f39dec74-df22-4f4f-a5f5-30ec0001d774",
+      "name": "A Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5040,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: $json.error } }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      },
+      "id": "56833dd5-8ed1-467f-a9ee-fdd51c844458",
+      "name": "A Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        5344,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://ozmdftyonxydqdzbcawx.supabase.co/auth/v1/user",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $('A Webhook').first().json.headers.authorization || '' }}"
+            },
+            {
+              "name": "apikey",
+              "value": "REPLACE_WITH_SUPABASE_ANON_KEY"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "bcf079c5-cbac-4d45-a574-679700c19d73",
+      "name": "A JWT",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4752,
+        176
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select operational.fn_create_requisition($1::uuid,$2::uuid,$3::uuid,$4,$5,$6::int,$7::numeric,$8::jsonb) as r",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('A Validate').first().json.company_id, $('A JWT').first().json.id, $('A Validate').first().json.department_id, $('A Validate').first().json.title, $('A Validate').first().json.description, $('A Validate').first().json.headcount, $('A Validate').first().json.budget, JSON.stringify($('A Validate').first().json.approver_ids)] }}"
+        }
+      },
+      "id": "124e0596-7ae8-4911-b544-feafae6663e2",
+      "name": "A Create",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        5040,
+        176
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "Tjf9GCIP0dlgxiAQ",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, requisition_id: $('A Create').first().json.r.requisition_id, status: 'pending_approval' } }}",
+        "options": {
+          "responseCode": 201
+        }
+      },
+      "id": "debc45f1-5806-4f03-ba21-e41a7ed10eaa",
+      "name": "A Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        5344,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const v = $('A Validate').first().json;\nconst r = $('A Create').first().json.r;\nreturn v.approver_ids.map(id => ({ json: { company_id: v.company_id, approver_id: id, requisition_id: r.requisition_id, title: v.title } }));"
+      },
+      "id": "f807a9e7-6908-4cf0-b242-1d34e15a551c",
+      "name": "A Fan Out Approvers",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5648,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://dinner-coexist-devourer.ngrok-free.dev/webhook/wf-13-notify",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $json.company_id, event: 'approval.requested', recipient_kind: 'user', recipient_ref: $json.approver_id, related_id: $json.requisition_id, data: { title: $json.title }, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "499c65a2-5141-4747-b41f-749de575bd18",
+      "name": "A Notify Approver",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5952,
+        176
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "HcjtRnmNFIDqSUbX",
+          "name": "SmartHire Internal Auth"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wf-01-decide-requisition",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "16069d8d-416c-4cf0-a60b-2680b6a225c4",
+      "name": "B Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        4144,
+        752
+      ],
+      "webhookId": "3258eccd-4a2a-4bc4-8d8b-a741a751d521"
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst must = (c, m) => { if (!c) throw new Error('INVALID_INPUT: ' + m); };\nconst uuid = (v, n) => { must(typeof v === 'string' && UUID.test(v), n); return v.toLowerCase(); };\nconst str = (v, n, min, max) => { must(typeof v === 'string', n); const s = v.trim(); must(s.length >= min && s.length <= max, n); return s; };\nconst optStr = (v, n, max) => { if (v === undefined || v === null || v === '') return null; return str(v, n, 1, max); };\nconst num = (v, n, min, max) => { must((typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')), n); const x = Number(v); must(Number.isFinite(x) && x >= min && x <= max, n); return x; };\nconst oneOf = (v, n, list) => { must(list.includes(v), n); return v; };\n\nconst decision = oneOf(b.decision, 'decision', ['approved', 'rejected']);\nconst comments = optStr(b.comments, 'comments', 2000);\nif (decision === 'rejected') must(comments && comments.length >= 3, 'comments_required_on_reject');\nreturn [{ json: { company_id: uuid(b.company_id, 'company_id'), requisition_id: uuid(b.requisition_id, 'requisition_id'), decision, comments } }];\n"
+      },
+      "id": "b122c7fe-9312-49fa-96da-8c62468cc8b9",
+      "name": "B Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4448,
+        752
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst raw = JSON.stringify(e.error !== undefined ? e.error : e);\nconst m = raw.match(/(INVALID_[A-Z_]+|CONFIG_ENV_DENIED|CV_UPLOAD_FAILED|CHECKLIST_INCOMPLETE|FORBIDDEN|NOT_FOUND|DUPLICATE|SLOT_CONFLICT|OVER_BUDGET|PENDING_ITEMS|NOT_PENDING_APPROVER|JOB_NOT_OPEN|SELF_APPROVAL|NOT_READY)/);\nlet code = /access to env vars denied/i.test(raw) ? 'CONFIG_ENV_DENIED' : m ? m[1] : (/401|403|Unauthorized|Forbidden|JWT/i.test(raw) ? 'UNAUTHORIZED' : 'INTERNAL_ERROR');\nconst map = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, DUPLICATE: 409, SLOT_CONFLICT: 409, SELF_APPROVAL: 403,\n  PENDING_ITEMS: 409, OVER_BUDGET: 422, JOB_NOT_OPEN: 422, NOT_PENDING_APPROVER: 409, NOT_READY: 409, CONFIG_ENV_DENIED: 500, CV_UPLOAD_FAILED: 502, CHECKLIST_INCOMPLETE: 409, INTERNAL_ERROR: 500 };\n// لا نُرجع تفاصيل SQL للعميل: فقط الكود\nreturn [{ json: { error: code, status: map[code] || 422 } }];\n"
+      },
+      "id": "cd99d630-1c26-41c7-9211-27d5bc0e280a",
+      "name": "B Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5040,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: $json.error } }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      },
+      "id": "a93d732f-8d58-44d4-8668-3d3970f6c09c",
+      "name": "B Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        5344,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://ozmdftyonxydqdzbcawx.supabase.co/auth/v1/user",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $('B Webhook').first().json.headers.authorization || '' }}"
+            },
+            {
+              "name": "apikey",
+              "value": "REPLACE_WITH_SUPABASE_ANON_KEY"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "bb53b46e-16d8-4e07-a1b0-5ba3efd2a682",
+      "name": "B JWT",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4752,
+        752
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select operational.fn_decide_requisition($1::uuid,$2::uuid,$3::uuid,$4,$5) as r",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('B Validate').first().json.company_id, $('B Validate').first().json.requisition_id, $('B JWT').first().json.id, $('B Validate').first().json.decision, $('B Validate').first().json.comments] }}"
+        }
+      },
+      "id": "ed61e134-bd16-49af-957f-3db6f0429abb",
+      "name": "B Decide",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        5040,
+        752
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "Tjf9GCIP0dlgxiAQ",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, outcome: $('B Decide').first().json.r.outcome, posting_id: $('B Decide').first().json.r.posting_id || null } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "8750be85-7c4c-4eba-be8a-dc9d03019e45",
+      "name": "B Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        5344,
+        752
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "d6a18c84-8779-439d-979e-51840fc5c33b",
+              "leftValue": "={{ $('B Decide').first().json.r.outcome !== 'waiting' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "142c4108-fa08-4692-a9f7-4e900f578f1d",
+      "name": "B Final Outcome?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5648,
+        752
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://dinner-coexist-devourer.ngrok-free.dev/webhook/wf-13-notify",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('B Validate').first().json.company_id, event: ($('B Decide').first().json.r.outcome === 'rejected' ? 'requisition.rejected' : 'requisition.approved'), recipient_kind: 'user', recipient_ref: $('B Decide').first().json.r.created_by, related_id: $('B Decide').first().json.r.requisition_id, data: { title: $('B Decide').first().json.r.title, reason: $('B Decide').first().json.r.comments || '' }, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "62fa0aef-ae0d-4199-9c83-80e8c2826c25",
+      "name": "B Notify Requester",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5952,
+        752
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "HcjtRnmNFIDqSUbX",
+          "name": "SmartHire Internal Auth"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "A Webhook": {
+      "main": [
+        [
+          {
+            "node": "A Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Format Error": {
+      "main": [
+        [
+          {
+            "node": "A Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Validate": {
+      "main": [
+        [
+          {
+            "node": "A JWT",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A JWT": {
+      "main": [
+        [
+          {
+            "node": "A Create",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Create": {
+      "main": [
+        [
+          {
+            "node": "A Respond",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Respond": {
+      "main": [
+        [
+          {
+            "node": "A Fan Out Approvers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Fan Out Approvers": {
+      "main": [
+        [
+          {
+            "node": "A Notify Approver",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Webhook": {
+      "main": [
+        [
+          {
+            "node": "B Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Format Error": {
+      "main": [
+        [
+          {
+            "node": "B Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Validate": {
+      "main": [
+        [
+          {
+            "node": "B JWT",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B JWT": {
+      "main": [
+        [
+          {
+            "node": "B Decide",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Decide": {
+      "main": [
+        [
+          {
+            "node": "B Respond",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Respond": {
+      "main": [
+        [
+          {
+            "node": "B Final Outcome?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Final Outcome?": {
+      "main": [
+        [
+          {
+            "node": "B Notify Requester",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "errorWorkflow": "BeQNft77lg4s782u"
+  },
+  "versionId": "eba3b68d-5fd8-4152-902f-f568a3cb7ce1",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "da1b31ec23ebf4decaf0edd12491457ad3dc50aff21b1528b7b338c4869ad81e"
+  },
+  "nodeGroups": [],
+  "id": "32XGyvml4OtiJx3x",
+  "tags": []
+}
+
