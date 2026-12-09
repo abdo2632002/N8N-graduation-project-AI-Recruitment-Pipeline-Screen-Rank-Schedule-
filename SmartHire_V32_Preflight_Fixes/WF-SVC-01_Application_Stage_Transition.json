@@ -1,0 +1,202 @@
+{
+  "name": "WF-SVC-01 | Application Stage Transition",
+  "nodes": [
+    {
+      "id": "22537733-c563-4b5e-b1c5-669fbdc74689",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        -380
+      ],
+      "parameters": {
+        "content": "المسار الموحد لتغيير مرحلة التقديم لأي استدعاء خارجي/يدوي. الحراسة الفعلية داخل operational.fn_transition_application (Transaction واحدة: التحقق + التحديث + السجل + الحدث).\n\nV3.1 staging: requires 06_workflow_compatibility.sql, test credentials, private buckets where applicable. Import inactive. No live candidate data.",
+        "height": 340,
+        "width": 520
+      }
+    },
+    {
+      "id": "b4f977d9-adc2-4cc1-bce0-66ba079b3e35",
+      "name": "A Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "svc-01-transition",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "webhookId": "6d319447-cf70-4bbe-ab64-fa041cc9cd04"
+    },
+    {
+      "id": "4c731d79-2e50-4c2b-aac9-db08f3b1c3e5",
+      "name": "A Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst must = (c, m) => { if (!c) throw new Error('INVALID_INPUT: ' + m); };\nconst uuid = (v, n) => { must(typeof v === 'string' && UUID.test(v), n); return v.toLowerCase(); };\nconst str = (v, n, min, max) => { must(typeof v === 'string', n); const s = v.trim(); must(s.length >= min && s.length <= max, n); return s; };\nconst optStr = (v, n, max) => { if (v === undefined || v === null || v === '') return null; return str(v, n, 1, max); };\nconst num = (v, n, min, max) => { must((typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')), n); const x = Number(v); must(Number.isFinite(x) && x >= min && x <= max, n); return x; };\nconst oneOf = (v, n, list) => { must(list.includes(v), n); return v; };\n\nreturn [{ json: { company_id: uuid(b.company_id, 'company_id'), application_id: uuid(b.application_id, 'application_id'),\n  to_stage: oneOf(b.to_stage, 'to_stage', ['applied','pre_screening','under_review','screened','shortlisted','interview','offer','offer_accepted','background_check','ready_to_hire','hired','rejected','withdrawn']), actor: b.actor ? uuid(b.actor, 'actor') : null, reason: optStr(b.reason, 'reason', 500) } }];\n"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "68edd305-257b-4779-aca2-5050b1781113",
+      "name": "Transition",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        600,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select operational.fn_transition_application($1::uuid,$2::uuid,$3,$4::uuid,$5) as r",
+        "options": {
+          "queryReplacement": "={{ [$('A Validate').first().json.company_id, $('A Validate').first().json.application_id, $('A Validate').first().json.to_stage, $('A Validate').first().json.actor, $('A Validate').first().json.reason] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "b8b22a43-4e39-545b-a14a-c02b1a49c208",
+      "name": "A Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        240
+      ],
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst raw = JSON.stringify(e.error !== undefined ? e.error : e);\nconst m = raw.match(/(INVALID_[A-Z_]+|FORBIDDEN|NOT_FOUND|DUPLICATE|SLOT_CONFLICT|OVER_BUDGET|PENDING_ITEMS|NOT_PENDING_APPROVER|JOB_NOT_OPEN|SELF_APPROVAL|NOT_READY)/);\nlet code = m ? m[1] : (/401|403|Unauthorized|Forbidden|JWT/i.test(raw) ? 'UNAUTHORIZED' : 'INTERNAL_ERROR');\nconst map = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, DUPLICATE: 409, SLOT_CONFLICT: 409, SELF_APPROVAL: 403,\n  PENDING_ITEMS: 409, OVER_BUDGET: 422, JOB_NOT_OPEN: 422, NOT_PENDING_APPROVER: 409, NOT_READY: 409, INTERNAL_ERROR: 500 };\n// لا نُرجع تفاصيل SQL للعميل: فقط الكود\nreturn [{ json: { error: code, status: map[code] || 422 } }];\n"
+      }
+    },
+    {
+      "id": "81469a9a-aa28-58cd-ba62-282c6c5d661b",
+      "name": "A Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        240
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: $json.error } }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "edeb8b5b-264a-54c2-b028-1da74b12de41",
+      "name": "A Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {ok:true, application:$json.r} }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "A Webhook": {
+      "main": [
+        [
+          {
+            "node": "A Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Validate": {
+      "main": [
+        [
+          {
+            "node": "Transition",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transition": {
+      "main": [
+        [
+          {
+            "node": "A Respond",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Format Error": {
+      "main": [
+        [
+          {
+            "node": "A Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}

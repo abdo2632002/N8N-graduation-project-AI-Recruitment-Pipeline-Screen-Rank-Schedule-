@@ -1,0 +1,599 @@
+{
+  "name": "WF-11 | Ready To Hire",
+  "nodes": [
+    {
+      "id": "c995baa9-b1eb-41ea-8984-cd86f5783780",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        -380
+      ],
+      "parameters": {
+        "content": "(A) wf-11-check: يتحقق (عرض مقبول + تاريخ بدء + فحص ناجح + مستندات إلزامية) -> ready_to_hire أو يُبلّغ بالنواقص.\n(B) wf-11-confirm: اعتماد التعيين النهائي من HR -> hired -> إشعار HR -> WF-12.\nلا يوجد جدول موظفين: يُسجَّل حدث hiring.completed فقط. عقدة HRIS اختيارية (معطّلة).\nالمستندات الإلزامية: غيّر المصفوفة في الاستعلامين.\n\nV3.1 staging: requires 06_workflow_compatibility.sql, test credentials, private buckets where applicable. Import inactive. No live candidate data.",
+        "height": 340,
+        "width": 520
+      }
+    },
+    {
+      "id": "7ec70169-abb1-492e-a4a8-159995a62e00",
+      "name": "A Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wf-11-check",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "webhookId": "627e0951-4d13-4487-bfd7-b3033d72e3a9"
+    },
+    {
+      "id": "48fe53db-a034-4c6e-906e-405248ad7793",
+      "name": "A Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst must = (c, m) => { if (!c) throw new Error('INVALID_INPUT: ' + m); };\nconst uuid = (v, n) => { must(typeof v === 'string' && UUID.test(v), n); return v.toLowerCase(); };\nconst str = (v, n, min, max) => { must(typeof v === 'string', n); const s = v.trim(); must(s.length >= min && s.length <= max, n); return s; };\nconst optStr = (v, n, max) => { if (v === undefined || v === null || v === '') return null; return str(v, n, 1, max); };\nconst num = (v, n, min, max) => { must((typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')), n); const x = Number(v); must(Number.isFinite(x) && x >= min && x <= max, n); return x; };\nconst oneOf = (v, n, list) => { must(list.includes(v), n); return v; };\n\nreturn [{ json: { company_id: uuid(b.company_id, 'company_id'), application_id: uuid(b.application_id, 'application_id') } }];\n"
+      }
+    },
+    {
+      "id": "851890aa-b501-4bb9-8a06-898e964d0499",
+      "name": "A Check Readiness",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        600,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select operational.fn_ready_to_hire_check($1::uuid,$2::uuid,'[\"identity\",\"education\"]'::jsonb) as r",
+        "options": {
+          "queryReplacement": "={{ [$('A Validate').first().json.company_id, $('A Validate').first().json.application_id] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "id": "2c8c67c4-04e5-4305-8f32-4edce8042372",
+      "name": "A Ready?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "fd980b80-b3cf-4f87-9b88-23852fc882b5",
+              "leftValue": "={{ $json.r.ok === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "4ba29230-22bf-4338-86a0-8e37356e8adc",
+      "name": "A Mark Ready",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1200,
+        -95
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select operational.fn_transition_application($1::uuid,$2::uuid,'ready_to_hire',null,'all_hiring_conditions_met') as r",
+        "options": {
+          "queryReplacement": "={{ [$('A Validate').first().json.company_id, $('A Validate').first().json.application_id] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "id": "badef0e1-dd28-4d07-9b49-e226572a37fb",
+      "name": "A Notify Confirm",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1500,
+        -95
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"__SMARTHIRE_N8N_WEBHOOK_BASE__\" + '/wf-13-notify' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('A Validate').first().json.company_id, event: 'hire.confirmation_needed', recipient_kind: 'role', recipient_ref: 'hr', related_id: $('A Validate').first().json.application_id, data: {}, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "47b39d83-c0e8-472f-8213-88ab4dc66852",
+      "name": "A Notify Blocked",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        152
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"__SMARTHIRE_N8N_WEBHOOK_BASE__\" + '/wf-13-notify' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('A Validate').first().json.company_id, event: 'hire.blocked', recipient_kind: 'role', recipient_ref: 'recruiting', related_id: $('A Validate').first().json.application_id, data: { missing: ($('A Check Readiness').first().json.r.missing || []).join('، ') }, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "3842df48-2a9a-42f6-bc46-05792dc2c965",
+      "name": "B Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        570
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wf-11-confirm",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "a73aa143-6610-43ff-b0fc-7b3634f57efb"
+    },
+    {
+      "id": "d183ca18-5950-4aea-abe2-68845d77782e",
+      "name": "B Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        570
+      ],
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst must = (c, m) => { if (!c) throw new Error('INVALID_INPUT: ' + m); };\nconst uuid = (v, n) => { must(typeof v === 'string' && UUID.test(v), n); return v.toLowerCase(); };\nconst str = (v, n, min, max) => { must(typeof v === 'string', n); const s = v.trim(); must(s.length >= min && s.length <= max, n); return s; };\nconst optStr = (v, n, max) => { if (v === undefined || v === null || v === '') return null; return str(v, n, 1, max); };\nconst num = (v, n, min, max) => { must((typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')), n); const x = Number(v); must(Number.isFinite(x) && x >= min && x <= max, n); return x; };\nconst oneOf = (v, n, list) => { must(list.includes(v), n); return v; };\n\nreturn [{ json: { company_id: uuid(b.company_id, 'company_id'), application_id: uuid(b.application_id, 'application_id') } }];\n"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "e836992d-aa62-4a53-8118-08b994bf7797",
+      "name": "B Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        798
+      ],
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst raw = JSON.stringify(e.error !== undefined ? e.error : e);\nconst m = raw.match(/(INVALID_[A-Z_]+|CONFIG_ENV_DENIED|CV_UPLOAD_FAILED|CHECKLIST_INCOMPLETE|FORBIDDEN|NOT_FOUND|DUPLICATE|SLOT_CONFLICT|OVER_BUDGET|PENDING_ITEMS|NOT_PENDING_APPROVER|JOB_NOT_OPEN|SELF_APPROVAL|NOT_READY)/);\nlet code = /access to env vars denied/i.test(raw) ? 'CONFIG_ENV_DENIED' : m ? m[1] : (/401|403|Unauthorized|Forbidden|JWT/i.test(raw) ? 'UNAUTHORIZED' : 'INTERNAL_ERROR');\nconst map = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, DUPLICATE: 409, SLOT_CONFLICT: 409, SELF_APPROVAL: 403,\n  PENDING_ITEMS: 409, OVER_BUDGET: 422, JOB_NOT_OPEN: 422, NOT_PENDING_APPROVER: 409, NOT_READY: 409, CONFIG_ENV_DENIED: 500, CV_UPLOAD_FAILED: 502, CHECKLIST_INCOMPLETE: 409, INTERNAL_ERROR: 500 };\n// لا نُرجع تفاصيل SQL للعميل: فقط الكود\nreturn [{ json: { error: code, status: map[code] || 422 } }];\n"
+      }
+    },
+    {
+      "id": "65928131-7d16-4059-a4c8-f8da735c4971",
+      "name": "B Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        798
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: $json.error } }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "6037e8cc-712c-4472-b268-9d6f39d840ee",
+      "name": "B JWT",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        600,
+        570
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://ozmdftyonxydqdzbcawx.supabase.co/auth/v1/user",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $('B Webhook').first().json.headers.authorization || '' }}"
+            },
+            {
+              "name": "apikey",
+              "value": "REPLACE_WITH_SUPABASE_ANON_KEY"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "02e67bb2-f619-4c83-a62c-9c700456f496",
+      "name": "B Confirm Hire",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        900,
+        570
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select operational.fn_confirm_hire($1::uuid,$2::uuid,$3::uuid,'[\"identity\",\"education\"]'::jsonb) as r",
+        "options": {
+          "queryReplacement": "={{ [$('B Validate').first().json.company_id, $('B Validate').first().json.application_id, $('B JWT').first().json.id] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "6110a087-8dc8-4a26-92a5-ab5b7205d670",
+      "name": "B Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        570
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, status: 'hired', start_date: $('B Confirm Hire').first().json.r.start_date } }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "9afd4927-3f8b-4262-9da1-950050250b2a",
+      "name": "B Notify HR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1500,
+        570
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"__SMARTHIRE_N8N_WEBHOOK_BASE__\" + '/wf-13-notify' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('B Validate').first().json.company_id, event: 'hiring.completed', recipient_kind: 'role', recipient_ref: 'hr', related_id: $('B Validate').first().json.application_id, data: { candidate_name: $('B Confirm Hire').first().json.r.candidate_name, title: $('B Confirm Hire').first().json.r.title, start_date: $('B Confirm Hire').first().json.r.start_date }, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "222d0228-9a7e-44d8-b48d-3c9b7b4e0efd",
+      "name": "B Send To HRIS (optional)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1800,
+        570
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://example.invalid/optional-hris",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'candidate.hired', application_id: $('B Validate').first().json.application_id, candidate_id: $('B Confirm Hire').first().json.r.candidate_id, title: $('B Confirm Hire').first().json.r.title, start_date: $('B Confirm Hire').first().json.r.start_date }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "disabled": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "aa585c96-cdca-4ed3-bfcb-b556beaf9f07",
+      "name": "B Call WF-12",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2100,
+        570
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"__SMARTHIRE_N8N_WEBHOOK_BASE__\" + '/wf-12-evaluate' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('B Validate').first().json.company_id, requisition_id: $('B Confirm Hire').first().json.r.requisition_id }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "onError": "stopWorkflow",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "A Webhook": {
+      "main": [
+        [
+          {
+            "node": "A Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Validate": {
+      "main": [
+        [
+          {
+            "node": "A Check Readiness",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Check Readiness": {
+      "main": [
+        [
+          {
+            "node": "A Ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Ready?": {
+      "main": [
+        [
+          {
+            "node": "A Mark Ready",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Notify Blocked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Mark Ready": {
+      "main": [
+        [
+          {
+            "node": "A Notify Confirm",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Webhook": {
+      "main": [
+        [
+          {
+            "node": "B Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Format Error": {
+      "main": [
+        [
+          {
+            "node": "B Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Validate": {
+      "main": [
+        [
+          {
+            "node": "B JWT",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B JWT": {
+      "main": [
+        [
+          {
+            "node": "B Confirm Hire",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Confirm Hire": {
+      "main": [
+        [
+          {
+            "node": "B Respond",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Respond": {
+      "main": [
+        [
+          {
+            "node": "B Notify HR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Notify HR": {
+      "main": [
+        [
+          {
+            "node": "B Call WF-12",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}

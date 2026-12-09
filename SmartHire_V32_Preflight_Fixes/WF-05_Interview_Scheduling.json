@@ -1,0 +1,1384 @@
+{
+  "name": "WF-05 | Interview Scheduling",
+  "nodes": [
+    {
+      "id": "524e5d49-66b0-4ba4-a1bd-a8a0f022f1b1",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        -380
+      ],
+      "parameters": {
+        "content": "(A) wf-05-propose: داخلي بعد اعتماد القائمة -> يختار أول موعد فاضٍ للمقابل (قاعدة البيانات + Google FreeBusy) -> حدث Google Calendar + Meet -> fn_schedule_interview (يمنع التعارض).\n(B) wf-05-manage: إلغاء/إعادة جدولة/إتمام (JWT).\nالتذكيرات 24 ساعة وساعة تعمل من WF-13 المجدول.\nالمقابل = مدير القسم (departments.manager_user_id). غيّر الاستعلام لو عندك مصدر آخر.\n\nV3.1 staging: requires 06_workflow_compatibility.sql, test credentials, private buckets where applicable. Import inactive. No live candidate data.",
+        "height": 340,
+        "width": 520
+      }
+    },
+    {
+      "id": "e1a9c1ab-438b-4e3e-9b07-0c598bbe10ff",
+      "name": "A Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wf-05-propose",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "webhookId": "172679bb-da8c-466d-b03e-fadc1b863fa2"
+    },
+    {
+      "id": "92fe0dfd-d942-4c18-9163-32839f88eb86",
+      "name": "A Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst must = (c, m) => { if (!c) throw new Error('INVALID_INPUT: ' + m); };\nconst uuid = (v, n) => { must(typeof v === 'string' && UUID.test(v), n); return v.toLowerCase(); };\nconst str = (v, n, min, max) => { must(typeof v === 'string', n); const s = v.trim(); must(s.length >= min && s.length <= max, n); return s; };\nconst optStr = (v, n, max) => { if (v === undefined || v === null || v === '') return null; return str(v, n, 1, max); };\nconst num = (v, n, min, max) => { must((typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')), n); const x = Number(v); must(Number.isFinite(x) && x >= min && x <= max, n); return x; };\nconst oneOf = (v, n, list) => { must(list.includes(v), n); return v; };\n\nreturn [{ json: { company_id: uuid(b.company_id, 'company_id'), application_id: uuid(b.application_id, 'application_id') } }];\n"
+      }
+    },
+    {
+      "id": "df04094b-074d-4ecc-8326-0405d60847bc",
+      "name": "Context",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        600,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select a.id as application_id, a.candidate_id, c.full_name, c.email as candidate_email, r.title,\n  d.manager_user_id as interviewer_id, operational.fn_user_email(a.company_id,d.manager_user_id) as interviewer_email\nfrom operational.applications a\njoin operational.candidates c on c.id = a.candidate_id and c.company_id = a.company_id\njoin operational.job_requisitions r on r.id = a.requisition_id and r.company_id = a.company_id\nleft join operational.departments d on d.id = r.department_id and d.company_id = r.company_id\nwhere a.id = $1::uuid and a.company_id = $2::uuid",
+        "options": {
+          "queryReplacement": "={{ [$('A Validate').first().json.application_id, $('A Validate').first().json.company_id] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "e14a3e24-dace-4272-b9ca-80ede2d21eb9",
+      "name": "Has Interviewer?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "62253892-5fef-46ba-bba3-261af4d51065",
+              "leftValue": "={{ !!$json.interviewer_id && !!$json.interviewer_email }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5dd39389-b71c-4229-940b-be5ed214d0c2",
+      "name": "Notify No Interviewer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        -190
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"__SMARTHIRE_N8N_WEBHOOK_BASE__\" + '/wf-13-notify' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('A Validate').first().json.company_id, event: 'interview.no_interviewer', recipient_kind: 'role', recipient_ref: 'recruiting', related_id: $('A Validate').first().json.application_id, data: {}, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "2cfd484d-658a-41af-9c04-d0e842744efd",
+      "name": "DB Busy Slots",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select scheduled_at, duration_minutes from operational.interviews\nwhere company_id = $1::uuid and interviewer_user_id = $2::uuid and status in ('scheduled','rescheduled')\n  and scheduled_at between now() and now() + interval '14 days'",
+        "options": {
+          "queryReplacement": "={{ [$('A Validate').first().json.company_id, $json.interviewer_id] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "id": "1ed5731b-ae69-4e47-a17d-62dcd90d16a5",
+      "name": "Build Slots & FreeBusy Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// إعدادات مقترحة\nconst TZ = 'Africa/Cairo', HOURS = [10, 11, 13, 14, 15, 16], DAYS_AHEAD = 10, DURATION_MIN = 60, WEEKEND = [5, 6]; // الجمعة والسبت\nconst ctx = $('Context').first().json;\nconst busyDb = $input.all().map(i => i.json).filter(x => x.scheduled_at).map(x => ({start: new Date(x.scheduled_at).getTime(), end: new Date(x.scheduled_at).getTime() + Number(x.duration_minutes || 60) * 60000}));\nconst overlap = (s, e, bs, be) => s < be && e > bs;\nconst slots = [];\nconst start = DateTime.now().setZone(TZ).plus({ days: 1 }).startOf('day');\nfor (let i = 0; i < DAYS_AHEAD; i++) {\n  const day = start.plus({ days: i });\n  if (WEEKEND.includes(day.weekday)) continue;\n  for (const h of HOURS) {\n    const s = day.set({ hour: h });\n    const sMs = s.toMillis(), eMs = sMs + DURATION_MIN * 60000;\n    if (busyDb.some(b => overlap(sMs, eMs, b.start, b.end))) continue;\n    slots.push({ start: s.toUTC().toISO(), end: DateTime.fromMillis(eMs).toUTC().toISO() });\n  }\n}\nreturn [{ json: { slots, ctx, freebusy: { timeMin: slots[0] ? slots[0].start : null, timeMax: slots.length ? slots[slots.length - 1].end : null,\n  items: [{ id: \"__SMARTHIRE_INTERVIEW_CALENDAR_ID__\" }] } } }];"
+      }
+    },
+    {
+      "id": "f804dc96-13f0-4d1d-990d-ad6b7242b743",
+      "name": "Google FreeBusy",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1800,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/calendar/v3/freeBusy",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleCalendarOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.freebusy) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "",
+          "name": "SmartHire Google Calendar"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "462a742a-3958-4a1f-84d3-e6922d35255d",
+      "name": "Pick Slot",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const prev = $('Build Slots & FreeBusy Request').first().json;\nconst fb = $input.first().json;\nconst calendars = fb.calendars || {};\nconst calendar = calendars[prev.freebusy.items[0].id] || (Object.keys(calendars).length === 1 ? Object.values(calendars)[0] : null);\nconst valid = !!calendar && !calendar.errors?.length && Array.isArray(calendar.busy);\nif (!valid) return [{json:{found:false,slot:null,ctx:prev.ctx,reason:'calendar_unavailable'}}];\nconst overlap = (s,e) => calendar.busy.some(x=>new Date(x.start).getTime()<e && new Date(x.end).getTime()>s);\nconst slot = prev.slots.find(s=>!overlap(new Date(s.start).getTime(),new Date(s.end).getTime()));\nreturn [{json:{found:!!slot,slot:slot||null,ctx:prev.ctx}}];"
+      }
+    },
+    {
+      "id": "394203d4-0619-4db9-94e0-e10f3b4052ee",
+      "name": "Slot Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2400,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "34d31d63-9034-4556-a60a-9339ff083632",
+              "leftValue": "={{ $json.found === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fe5dcc7e-bbcb-426b-8232-e1842d772e8c",
+      "name": "Notify No Slot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2700,
+        -190
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"__SMARTHIRE_N8N_WEBHOOK_BASE__\" + '/wf-13-notify' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('A Validate').first().json.company_id, event: 'interview.no_slot', recipient_kind: 'role', recipient_ref: 'recruiting', related_id: $('A Validate').first().json.application_id, data: {}, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "da32a2f4-e7bd-45b8-85c9-009b9fd46cc2",
+      "name": "Create Calendar Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        2700,
+        0
+      ],
+      "parameters": {
+        "calendar": {
+          "__rl": true,
+          "value": "={{ \"__SMARTHIRE_INTERVIEW_CALENDAR_ID__\" || 'primary' }}",
+          "mode": "id"
+        },
+        "start": "={{ $json.slot.start }}",
+        "end": "={{ $json.slot.end }}",
+        "additionalFields": {
+          "summary": "={{ 'مقابلة: ' + $json.ctx.title + ' - ' + $json.ctx.full_name }}",
+          "attendees": "={{ \"__SMARTHIRE_TEST_MAILBOX__\" ? [\"__SMARTHIRE_TEST_MAILBOX__\"] : [$json.ctx.interviewer_email, $json.ctx.candidate_email].filter(e => e && !/\\.test$/i.test(e)) }}",
+          "conferenceDataUi": {
+            "conferenceDataValues": {
+              "conferenceSolution": "hangoutsMeet"
+            }
+          },
+          "sendUpdates": "all"
+        }
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "",
+          "name": "SmartHire Google Calendar"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 2
+    },
+    {
+      "id": "76515b48-aa1a-4c56-83d7-b83a1d09ab83",
+      "name": "Save Interview",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        3000,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select operational.fn_schedule_interview($1::uuid,$2::uuid,$3::uuid,$4::timestamptz,'video',$5,$6,null) as r",
+        "options": {
+          "queryReplacement": "={{ [$('A Validate').first().json.company_id, $('A Validate').first().json.application_id, $('Pick Slot').first().json.ctx.interviewer_id, $('Pick Slot').first().json.slot.start, $json.hangoutLink || $json.htmlLink || null, $json.id] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "18a36729-7d1d-4619-86ea-0d9d19f18d6e",
+      "name": "Notify Candidate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3300,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"__SMARTHIRE_N8N_WEBHOOK_BASE__\" + '/wf-13-notify' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('A Validate').first().json.company_id, event: 'interview.scheduled', recipient_kind: 'candidate', recipient_ref: $('Context').first().json.candidate_id, related_id: $json.r.interview_id, data: { title: $('Context').first().json.title, when: $('Pick Slot').first().json.slot.start, link: $('Create Calendar Event').first().json.hangoutLink || '' }, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "ad54c94e-e149-4d86-b0da-cb8f7ac0c47e",
+      "name": "Notify Interviewer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3600,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"__SMARTHIRE_N8N_WEBHOOK_BASE__\" + '/wf-13-notify' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('A Validate').first().json.company_id, event: 'interview.scheduled', recipient_kind: 'user', recipient_ref: $('Context').first().json.interviewer_id, related_id: $('Save Interview').first().json.r.interview_id, data: { title: $('Context').first().json.title, when: $('Pick Slot').first().json.slot.start, link: $('Create Calendar Event').first().json.hangoutLink || '' }, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "09a1ecd5-e1b6-488b-b1a2-eaa9a0d14589",
+      "name": "B Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        570
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wf-05-manage",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "1c962f9f-31f7-410a-88d2-9b8de7d5d00d"
+    },
+    {
+      "id": "162d6759-fed5-4f31-a232-a869c171a3c7",
+      "name": "B Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        570
+      ],
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst must = (c, m) => { if (!c) throw new Error('INVALID_INPUT: ' + m); };\nconst uuid = (v, n) => { must(typeof v === 'string' && UUID.test(v), n); return v.toLowerCase(); };\nconst str = (v, n, min, max) => { must(typeof v === 'string', n); const s = v.trim(); must(s.length >= min && s.length <= max, n); return s; };\nconst optStr = (v, n, max) => { if (v === undefined || v === null || v === '') return null; return str(v, n, 1, max); };\nconst num = (v, n, min, max) => { must((typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')), n); const x = Number(v); must(Number.isFinite(x) && x >= min && x <= max, n); return x; };\nconst oneOf = (v, n, list) => { must(list.includes(v), n); return v; };\n\nconst action = oneOf(b.action, 'action', ['cancel', 'reschedule', 'complete']);\nlet new_time = null;\nif (action === 'reschedule') { new_time = new Date(b.new_time); must(!isNaN(new_time.getTime()) && new_time > new Date(), 'new_time'); new_time = new_time.toISOString(); }\nreturn [{ json: { company_id: uuid(b.company_id, 'company_id'), interview_id: uuid(b.interview_id, 'interview_id'), action, new_time, reason: optStr(b.reason, 'reason', 500) } }];\n"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "43b58ed0-821e-4e71-afb7-87f22fd07b64",
+      "name": "B Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        798
+      ],
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst raw = JSON.stringify(e.error !== undefined ? e.error : e);\nconst m = raw.match(/(INVALID_[A-Z_]+|CONFIG_ENV_DENIED|CV_UPLOAD_FAILED|CHECKLIST_INCOMPLETE|FORBIDDEN|NOT_FOUND|DUPLICATE|SLOT_CONFLICT|OVER_BUDGET|PENDING_ITEMS|NOT_PENDING_APPROVER|JOB_NOT_OPEN|SELF_APPROVAL|NOT_READY)/);\nlet code = /access to env vars denied/i.test(raw) ? 'CONFIG_ENV_DENIED' : m ? m[1] : (/401|403|Unauthorized|Forbidden|JWT/i.test(raw) ? 'UNAUTHORIZED' : 'INTERNAL_ERROR');\nconst map = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, DUPLICATE: 409, SLOT_CONFLICT: 409, SELF_APPROVAL: 403,\n  PENDING_ITEMS: 409, OVER_BUDGET: 422, JOB_NOT_OPEN: 422, NOT_PENDING_APPROVER: 409, NOT_READY: 409, CONFIG_ENV_DENIED: 500, CV_UPLOAD_FAILED: 502, CHECKLIST_INCOMPLETE: 409, INTERNAL_ERROR: 500 };\n// لا نُرجع تفاصيل SQL للعميل: فقط الكود\nreturn [{ json: { error: code, status: map[code] || 422 } }];\n"
+      }
+    },
+    {
+      "id": "9a37b3df-1ccf-4502-8801-01c44b3f6a5b",
+      "name": "B Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        798
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: $json.error } }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "fd029c99-af5a-4c34-99a9-4f9da808f7ea",
+      "name": "B JWT",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        600,
+        570
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://ozmdftyonxydqdzbcawx.supabase.co/auth/v1/user",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $('B Webhook').first().json.headers.authorization || '' }}"
+            },
+            {
+              "name": "apikey",
+              "value": "REPLACE_WITH_SUPABASE_ANON_KEY"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "a093aefd-378e-4042-a88f-160069c530f2",
+      "name": "B Manage",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        900,
+        570
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select operational.fn_manage_interview($1::uuid,$2::uuid,$3,$4::timestamptz,$5::uuid,$6) as r",
+        "options": {
+          "queryReplacement": "={{ [$('B Validate').first().json.company_id, $('B Validate').first().json.interview_id, $('B Validate').first().json.action, $('B Validate').first().json.new_time, $('B JWT').first().json.id, $('B Validate').first().json.reason] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "91a18189-ac87-4d9a-ba60-5ab0feeb930b",
+      "name": "B Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        570
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, status: $('B Manage').first().json.r.action } }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "3a1ced0d-f528-474d-b891-37b1c57e2db0",
+      "name": "B Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1500,
+        570
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "9181262a-1f36-4729-9667-3452d35462f5",
+                    "leftValue": "={{ $('B Manage').first().json.r.action }}",
+                    "rightValue": "cancel",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "cancel"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "415b92c8-878a-44a4-bc20-3cdff45746dd",
+                    "leftValue": "={{ $('B Manage').first().json.r.action }}",
+                    "rightValue": "reschedule",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reschedule"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "025c8b7a-5d91-4764-b059-39a092b83952",
+                    "leftValue": "={{ $('B Manage').first().json.r.action }}",
+                    "rightValue": "complete",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "complete"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0ef1cae2-41a3-4cc9-88e3-e7b9fffd758a",
+      "name": "B Has Event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1800,
+        380
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "4ea7ebb1-1604-4351-a3de-fe01ec5878da",
+              "leftValue": "={{ !!$('B Manage').first().json.r.calendar_event_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "27e92c77-e384-4a60-98ad-38cd8e220684",
+      "name": "B Delete Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        2100,
+        380
+      ],
+      "parameters": {
+        "operation": "delete",
+        "calendar": {
+          "__rl": true,
+          "value": "={{ \"__SMARTHIRE_INTERVIEW_CALENDAR_ID__\" || 'primary' }}",
+          "mode": "id"
+        },
+        "eventId": "={{ $('B Manage').first().json.r.calendar_event_id }}",
+        "options": {
+          "sendUpdates": "all"
+        }
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "",
+          "name": "SmartHire Google Calendar"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "301c809a-523d-46a6-8a46-303c595a060d",
+      "name": "B Notify Cancelled",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2400,
+        380
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"__SMARTHIRE_N8N_WEBHOOK_BASE__\" + '/wf-13-notify' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('B Validate').first().json.company_id, event: 'interview.cancelled', recipient_kind: 'candidate', recipient_ref: $('B Manage').first().json.r.candidate_id, related_id: $('B Manage').first().json.r.interview_id, data: {}, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "0e6b4531-eb50-4777-bf33-4ae0203d8909",
+      "name": "B Has Event 2?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1800,
+        608
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "349e1ca8-bd85-42a7-aef3-166e0863cbda",
+              "leftValue": "={{ !!$('B Manage').first().json.r.calendar_event_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "14e9f702-d63f-4576-86bd-9741751c3e87",
+      "name": "B Update Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        2100,
+        608
+      ],
+      "parameters": {
+        "operation": "update",
+        "calendar": {
+          "__rl": true,
+          "value": "={{ \"__SMARTHIRE_INTERVIEW_CALENDAR_ID__\" || 'primary' }}",
+          "mode": "id"
+        },
+        "eventId": "={{ $('B Manage').first().json.r.calendar_event_id }}",
+        "updateFields": {
+          "start": "={{ $('B Manage').first().json.r.scheduled_at }}",
+          "end": "={{ new Date(new Date($('B Manage').first().json.r.scheduled_at).getTime() + 3600000).toISOString() }}",
+          "sendUpdates": "all"
+        }
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "",
+          "name": "SmartHire Google Calendar"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e58e5b74-69a1-4804-86d8-69587122b657",
+      "name": "B Notify Rescheduled",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2400,
+        608
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"__SMARTHIRE_N8N_WEBHOOK_BASE__\" + '/wf-13-notify' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('B Validate').first().json.company_id, event: 'interview.rescheduled', recipient_kind: 'candidate', recipient_ref: $('B Manage').first().json.r.candidate_id, related_id: $('B Manage').first().json.r.interview_id, data: { when: $('B Manage').first().json.r.scheduled_at, title: '' }, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "b87f3254-814d-43ce-bb05-ee9ad5eb0b63",
+      "name": "B Request Feedback",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1800,
+        836
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"__SMARTHIRE_N8N_WEBHOOK_BASE__\" + '/wf-06-request' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('B Validate').first().json.company_id, interview_id: $('B Validate').first().json.interview_id }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "ef28b22b-a793-5eae-8486-367318c523fe",
+      "name": "Has DB Slots?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1650,
+        -200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "34d31d63-9034-4556-a60a-9339ff083632",
+              "leftValue": "={{ $json.slots.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e477ffbc-c039-5f87-914e-cfdde9a5b213",
+      "name": "Known DB Rejection?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3150,
+        250
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "34d31d63-9034-4556-a60a-9339ff083632",
+              "leftValue": "={{ /SLOT_CONFLICT|INVALID_STATE|FORBIDDEN|NOT_FOUND|INVALID_STAGE_TRANSITION|23503|23514/.test(JSON.stringify($json.error || '')) && !!$('Create Calendar Event').first().json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "774a7376-2064-5da2-b7f0-13769fe3e098",
+      "name": "Rollback Calendar Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        3400,
+        250
+      ],
+      "parameters": {
+        "operation": "delete",
+        "calendar": {
+          "__rl": true,
+          "value": "={{ \"__SMARTHIRE_INTERVIEW_CALENDAR_ID__\" || 'primary' }}",
+          "mode": "id"
+        },
+        "eventId": "={{ $('Create Calendar Event').first().json.id }}",
+        "options": {
+          "sendUpdates": "all"
+        }
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "",
+          "name": "SmartHire Google Calendar"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c7ee8735-24e0-5861-b7e5-a01a78c2c183",
+      "name": "Raise Interview Save Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3650,
+        400
+      ],
+      "parameters": {
+        "jsCode": "throw new Error('INTERVIEW_SAVE_FAILED: inspect Save Interview and calendar compensation in execution');"
+      }
+    },
+    {
+      "id": "c13ebc99-6d21-557f-b02b-7e2b8701d2e7",
+      "name": "Require Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        730,
+        -180
+      ],
+      "parameters": {
+        "jsCode": "const item=$input.first();\nif (!item || !item.json.application_id) throw new Error(\"NOT_FOUND: Context\");\nreturn [item];"
+      }
+    }
+  ],
+  "connections": {
+    "A Webhook": {
+      "main": [
+        [
+          {
+            "node": "A Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Validate": {
+      "main": [
+        [
+          {
+            "node": "Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Context": {
+      "main": [
+        [
+          {
+            "node": "Require Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Interviewer?": {
+      "main": [
+        [
+          {
+            "node": "DB Busy Slots",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify No Interviewer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DB Busy Slots": {
+      "main": [
+        [
+          {
+            "node": "Build Slots & FreeBusy Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Slots & FreeBusy Request": {
+      "main": [
+        [
+          {
+            "node": "Has DB Slots?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google FreeBusy": {
+      "main": [
+        [
+          {
+            "node": "Pick Slot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Slot": {
+      "main": [
+        [
+          {
+            "node": "Slot Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slot Found?": {
+      "main": [
+        [
+          {
+            "node": "Create Calendar Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify No Slot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Calendar Event": {
+      "main": [
+        [
+          {
+            "node": "Save Interview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Interview": {
+      "main": [
+        [
+          {
+            "node": "Notify Candidate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Known DB Rejection?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Candidate": {
+      "main": [
+        [
+          {
+            "node": "Notify Interviewer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Webhook": {
+      "main": [
+        [
+          {
+            "node": "B Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Format Error": {
+      "main": [
+        [
+          {
+            "node": "B Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Validate": {
+      "main": [
+        [
+          {
+            "node": "B JWT",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B JWT": {
+      "main": [
+        [
+          {
+            "node": "B Manage",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Manage": {
+      "main": [
+        [
+          {
+            "node": "B Respond",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Respond": {
+      "main": [
+        [
+          {
+            "node": "B Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Action": {
+      "main": [
+        [
+          {
+            "node": "B Has Event?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Has Event 2?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Request Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Has Event?": {
+      "main": [
+        [
+          {
+            "node": "B Delete Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Notify Cancelled",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Delete Event": {
+      "main": [
+        [
+          {
+            "node": "B Notify Cancelled",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Has Event 2?": {
+      "main": [
+        [
+          {
+            "node": "B Update Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "B Notify Rescheduled",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "B Update Event": {
+      "main": [
+        [
+          {
+            "node": "B Notify Rescheduled",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has DB Slots?": {
+      "main": [
+        [
+          {
+            "node": "Google FreeBusy",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify No Slot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Known DB Rejection?": {
+      "main": [
+        [
+          {
+            "node": "Rollback Calendar Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Raise Interview Save Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rollback Calendar Event": {
+      "main": [
+        [
+          {
+            "node": "Raise Interview Save Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Require Context": {
+      "main": [
+        [
+          {
+            "node": "Has Interviewer?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}

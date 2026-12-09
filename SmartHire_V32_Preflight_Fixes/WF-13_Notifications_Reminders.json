@@ -1,0 +1,338 @@
+{
+  "name": "WF-13 | Notifications & Reminders",
+  "nodes": [
+    {
+      "id": "b2ba3b9d-da18-47e5-a84d-680ca41862ba",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        -380
+      ],
+      "parameters": {
+        "content": "خدمة مشتركة. (A) wf-13-notify داخلي: {company_id,event,recipient_kind(user|role|candidate),recipient_ref,related_id,data,language}.\n(S) كل 15 دقيقة: تذكيرات من fn_due_reminders.\nمنع التكرار: مفتاح event:related_id:recipient داخل automation.notification_delivery. الفشل يُفرج عن المفتاح لإعادة المحاولة في الدورة التالية.\nالإشعارات بالبريد فقط؛ لا يوجد جدول in-app notifications.\n\nV3.1 staging: requires 06_workflow_compatibility.sql, test credentials, private buckets where applicable. Import inactive. No live candidate data.",
+        "height": 340,
+        "width": 520
+      }
+    },
+    {
+      "id": "5b730e72-2571-4981-85e9-4bc94dbc324c",
+      "name": "Webhook (Internal)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wf-13-notify",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "webhookId": "84dae9cd-e801-48bf-acfb-4594a5653de5"
+    },
+    {
+      "id": "cca034c3-7334-4edb-a80a-a4ff734dbe51",
+      "name": "Every 15 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        285
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "2f58f043-1c10-43f6-b2c6-c1b70f849c9b",
+      "name": "Due Reminders",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        300,
+        285
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select * from automation.fn_due_reminders()",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "id": "e755f0bc-b521-4af9-8d55-97e5a30c9d1d",
+      "name": "Render Template",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        133
+      ],
+      "parameters": {
+        "jsCode": "\n// [event, ar_title, ar_body, en_title, en_body]  — المتغيرات {name} تُملأ من data\nconst T = [\n['approval.requested','طلب موافقة على وظيفة','طلب الوظيفة «{title}» بانتظار موافقتك.','Requisition awaiting approval','Requisition \"{title}\" is waiting for your approval.'],\n['approval.reminder','تذكير: موافقة معلقة','ما زال طلب الوظيفة «{title}» بانتظار موافقتك.','Reminder: pending approval','Requisition \"{title}\" is still waiting for your approval.'],\n['requisition.approved','تم اعتماد طلب الوظيفة','تم اعتماد طلب الوظيفة «{title}» ونشرها.','Requisition approved','Requisition \"{title}\" was approved and published.'],\n['requisition.rejected','تم رفض طلب الوظيفة','تم رفض طلب الوظيفة «{title}». السبب: {reason}','Requisition rejected','Requisition \"{title}\" was rejected. Reason: {reason}'],\n['candidate.registered','تقديم جديد','وصل تقديم جديد على إحدى الوظائف المفتوحة.','New application','A new application has been received.'],\n['screening.failed','مراجعة يدوية مطلوبة','تعذّر التحليل الآلي لسيرة ذاتية؛ راجعها يدوياً.','Manual review needed','Automatic CV analysis failed; please review manually.'],\n['shortlist.ready','قائمة مختصرة جاهزة للمراجعة','يوجد {count} مرشح بعد الفرز، منهم {suggested} مقترح للقائمة المختصرة.','Shortlist ready','{count} screened candidates, {suggested} suggested for the shortlist.'],\n['candidate.shortlisted','تحديث على طلبك','تم اختيارك للمرحلة التالية وسنتواصل معك لتحديد موعد المقابلة.','Application update','You have moved to the next stage; we will schedule your interview shortly.'],\n['interview.scheduled','تم تحديد موعد مقابلة','مقابلة {title} بتاريخ {when} (UTC). الرابط: {link}','Interview scheduled','Interview for {title} at {when} (UTC). Link: {link}'],\n['interview.rescheduled','تم تغيير موعد المقابلة','الموعد الجديد: {when} (UTC).','Interview rescheduled','New time: {when} (UTC).'],\n['interview.cancelled','تم إلغاء المقابلة','تم إلغاء المقابلة المحددة وسنوافيك بموعد بديل.','Interview cancelled','The scheduled interview was cancelled; we will send a new time.'],\n['interview.reminder.24h','تذكير: مقابلة غداً','لديك مقابلة بتاريخ {when}. الرابط: {link}','Reminder: interview tomorrow','Interview at {when}. Link: {link}'],\n['interview.reminder.1h','تذكير: مقابلة بعد ساعة','تبدأ المقابلة عند {when}. الرابط: {link}','Reminder: interview in 1 hour','Interview starts at {when}. Link: {link}'],\n['interview.no_interviewer','لا يوجد مقابِل','لم يُحدَّد مدير للقسم لجدولة المقابلة؛ حدد المقابل يدوياً.','No interviewer','No department manager found; assign an interviewer manually.'],\n['interview.no_slot','لا توجد مواعيد متاحة','لم يتوفر موعد خلال الأيام القادمة؛ جدولها يدوياً.','No slot available','No free slot found; please schedule manually.'],\n['feedback.requested','مطلوب تقييم المقابلة','برجاء إدخال تقييم المقابلة: {link}','Interview feedback requested','Please submit your feedback: {link}'],\n['decision.ready','جاهز لاتخاذ القرار','اكتملت تقييمات المقابلات (المتوسط {avg}). اقتراح آلي: {suggested}. {summary}','Decision ready','All feedback is in (avg {avg}). AI suggestion: {suggested}. {summary}'],\n['decision.rejected','نتيجة طلبك','نشكرك على وقتك واهتمامك، ونأسف لإبلاغك بأننا لن نستكمل إجراءات التوظيف حالياً.','Application outcome','Thank you for your time. We will not proceed with your application at this time.'],\n['decision.hold','مرشح قيد الانتظار','تم وضع مرشح قيد الانتظار؛ راجعه لاحقاً.','Candidate on hold','A candidate was put on hold; review later.'],\n['offer.draft_needed','أدخل بيانات العرض الوظيفي','تقرر توظيف {candidate} لوظيفة {title}. السقف: {budget}.','Offer details needed','{candidate} approved for {title}. Budget cap: {budget}.'],\n['offer.approval_requested','عرض وظيفي بانتظار الاعتماد','عرض وظيفة «{title}» بانتظار اعتمادك.','Offer awaiting approval','Offer for \"{title}\" awaits your approval.'],\n['offer.revise','العرض يحتاج تعديل','طُلب تعديل العرض: {comments}','Offer needs changes','Changes requested: {comments}'],\n['offer.sent','تم إرسال العرض','تم إرسال عرض وظيفة «{title}» للمرشح.','Offer sent','The offer for \"{title}\" was sent to the candidate.'],\n['offer.accepted','تم قبول العرض','قبل المرشح العرض الوظيفي وبدأ التحقق من الخلفية.','Offer accepted','The candidate accepted; background verification started.'],\n['offer.rejected','تم رفض العرض','رفض المرشح العرض الوظيفي.','Offer declined','The candidate declined the offer.'],\n['offer.expired','انتهت صلاحية عرض','انتهت صلاحية عرض دون رد.','Offer expired','An offer expired without a response.'],\n['offer.expiring','عرضك الوظيفي سينتهي قريباً','ينتهي عرضك بتاريخ {expires}. برجاء الرد عليه.','Your offer expires soon','Your offer expires on {expires}. Please respond.'],\n['docs.requested','مطلوب مستندات التحقق','برجاء تزويدنا بالمستندات: {list}','Documents requested','Please provide: {list}'],\n['docs.missing','مستندات ناقصة','ما زالت هناك مستندات ناقصة: {missing}','Missing documents','Some documents are still missing: {missing}'],\n['background.completed','اكتمل التحقق من الخلفية','نتيجة التحقق: {result}.','Background check finished','Result: {result}.'],\n['hire.confirmation_needed','اعتماد التعيين النهائي','اكتملت شروط التعيين؛ بانتظار اعتمادك.','Hire confirmation needed','All hiring conditions are met; awaiting your confirmation.'],\n['hire.blocked','التعيين غير مكتمل','نواقص: {missing}','Hiring blocked','Missing: {missing}'],\n['hiring.completed','اكتمل التعيين','تم تعيين {candidate_name} في وظيفة {title}، تاريخ البدء {start_date}.','Hiring completed','{candidate_name} hired as {title}, start date {start_date}.'],\n['closure.report','تقرير إغلاق وظيفة','أُغلقت «{title}» ({reason}): تم تعيين {filled} من {headcount}. متوسط أيام التوظيف: {days}.','Job closure report','\"{title}\" closed ({reason}): {filled}/{headcount} hired. Avg days to hire: {days}.'],\n['task.overdue','إجراء متأخر','يوجد مرشح بانتظار مراجعتك منذ {days} يوم.','Overdue task','A candidate has awaited your review for {days} days.'],\n];\n\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst esc = s => String(s ?? '').replace(/[&<>\"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[ch]));\nconst fill = (s, d) => s.replace(/\\{(\\w+)\\}/g, (_, k) => (d[k] === undefined || d[k] === null) ? '' : String(d[k]));\nconst out = [];\nfor (const [i,item] of $input.all().entries()) {\n  const p = item.json.body !== undefined ? item.json.body : item.json;\n  if (!UUID.test(p.company_id || '') || !['user', 'role', 'candidate'].includes(p.recipient_kind) || !p.recipient_ref) throw new Error('INVALID_INPUT: notification payload');\n  const t = T.find(x => x[0] === p.event);\n  if (!t) throw new Error('INVALID_INPUT: unknown event ' + p.event);\n  const lang = p.language === 'en' ? 'en' : 'ar';\n  const d = (p.data && typeof p.data === 'object') ? p.data : {};\n  const title = fill(lang === 'ar' ? t[1] : t[3], d);\n  const body = fill(lang === 'ar' ? t[2] : t[4], d);\n  const link = (typeof d.link === 'string' && d.link.startsWith('https://')) ? d.link : '';\n  const html = `<div dir=\"${lang === 'ar' ? 'rtl' : 'ltr'}\" style=\"font-family:Tahoma,Arial,sans-serif;line-height:1.8\"><h3>${esc(title)}</h3><p>${esc(body)}</p>${link ? `<p><a href=\"${esc(link)}\">${lang === 'ar' ? 'فتح الرابط' : 'Open link'}</a></p>` : ''}</div>`;\n  // مفتاح منع التكرار: event + related_id (+ bucket اختياري) ثم يُضاف المستلم داخل SQL\n  const dedupe_base = p.dedupe_key || [p.event, p.related_id || 'na', d.bucket || ''].join(':');\n  out.push({ json: { company_id: p.company_id, kind: p.recipient_kind, ref: String(p.recipient_ref), event: p.event, title, body, subject: title, html, data: d, dedupe_base }, pairedItem: {item:i} });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "77abe599-ec01-4d84-a1ac-00e7d12eb13c",
+      "name": "Resolve & Claim",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        900,
+        133
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select $1::uuid as company_id, r.r_user_id as user_id, r.r_email as email,\n  automation.fn_enqueue_notification($1::uuid, r.r_user_id, $4, $5, $6,\n     $7 || ':' || coalesce(r.r_user_id::text, lower(r.r_email)), $8::jsonb) as q,\n  $7 || ':' || coalesce(r.r_user_id::text, lower(r.r_email)) as dedupe_key, $9::text as subject, $10::text as html\nfrom automation.fn_resolve_recipients($1::uuid, $2, $3) r",
+        "options": {
+          "queryReplacement": "={{ [$json.company_id, $json.kind, $json.ref, $json.event, $json.title, $json.body, $json.dedupe_base, JSON.stringify($json.data), $json.subject, $json.html] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "id": "7aa2569d-dd91-457b-8f26-9e0c621df01e",
+      "name": "Claimed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        133
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "a4e30d1a-85f8-45d1-b384-449542c957bf",
+              "leftValue": "={{ $json.q.claimed === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "be5d8a1a-49f4-4e61-93f9-e81c84d459c3",
+      "name": "Send Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1500,
+        76
+      ],
+      "parameters": {
+        "fromEmail": "={{ \"__SMARTHIRE_MAIL_FROM__\" }}",
+        "toEmail": "={{ \"__SMARTHIRE_TEST_MAILBOX__\" || ($json.email) }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": {
+          "id": "",
+          "name": "SmartHire SMTP"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "fbbcd8f7-e1ad-4280-838c-db246a5e600d",
+      "name": "Mark Sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1800,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select automation.fn_mark_notification($1::uuid,$2::uuid,$3,'sent',null) as ok",
+        "options": {
+          "queryReplacement": "={{ [$('Resolve & Claim').item.json.company_id, $('Resolve & Claim').item.json.q.notification_id || null, $('Resolve & Claim').item.json.dedupe_key] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "id": "0aa58567-24d0-4937-bff9-4b463c6e027c",
+      "name": "Mark Failed (release key)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1800,
+        190
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select automation.fn_mark_notification($1::uuid,$2::uuid,$3,'failed',$4) as ok",
+        "options": {
+          "queryReplacement": "={{ [$('Resolve & Claim').item.json.company_id, $('Resolve & Claim').item.json.q.notification_id || null, $('Resolve & Claim').item.json.dedupe_key, String(($json.error && ($json.error.message || $json.error)) || 'send_failed').slice(0, 300)] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    }
+  ],
+  "connections": {
+    "Webhook (Internal)": {
+      "main": [
+        [
+          {
+            "node": "Render Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 15 min": {
+      "main": [
+        [
+          {
+            "node": "Due Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Due Reminders": {
+      "main": [
+        [
+          {
+            "node": "Render Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render Template": {
+      "main": [
+        [
+          {
+            "node": "Resolve & Claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve & Claim": {
+      "main": [
+        [
+          {
+            "node": "Claimed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claimed?": {
+      "main": [
+        [
+          {
+            "node": "Send Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email": {
+      "main": [
+        [
+          {
+            "node": "Mark Sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Failed (release key)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}

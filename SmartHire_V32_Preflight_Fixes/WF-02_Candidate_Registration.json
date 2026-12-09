@@ -1,0 +1,599 @@
+{
+  "name": "WF-02 | Candidate Registration",
+  "nodes": [
+    {
+      "id": "24e62da8-419f-4319-87c5-4d4d97c3b3a8",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        -380
+      ],
+      "parameters": {
+        "content": "تسجيل المرشح من بوابة التوظيف (multipart/form-data: حقل cv + بيانات).\nلا نثق في company_id من الطلب: يُشتق من posting_id المنشور فقط.\nالحماية: مفتاح البوابة + Rate limit/Captcha على الـReverse Proxy.\n\nV3.1 staging: requires 06_workflow_compatibility.sql, test credentials, private buckets where applicable. Import inactive. No live candidate data.",
+        "height": 340,
+        "width": 520
+      }
+    },
+    {
+      "id": "3f128596-ddef-4f6d-9a58-088bc07779f6",
+      "name": "A Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wf-02-candidate-apply",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Portal Key"
+        }
+      },
+      "webhookId": "5e8b626a-b416-497b-b2e1-bf880dbc64cd"
+    },
+    {
+      "id": "97a4c371-4119-4a5b-a0a8-eb615de0a012",
+      "name": "A Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst b = item.json.body || {};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst must = (c, m) => { if (!c) throw new Error('INVALID_INPUT: ' + m); };\nconst uuid = (v, n) => { must(typeof v === 'string' && UUID.test(v), n); return v.toLowerCase(); };\nconst str = (v, n, min, max) => { must(typeof v === 'string', n); const s = v.trim(); must(s.length >= min && s.length <= max, n); return s; };\nconst optStr = (v, n, max) => { if (v === undefined || v === null || v === '') return null; return str(v, n, 1, max); };\nconst num = (v, n, min, max) => { must((typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')), n); const x = Number(v); must(Number.isFinite(x) && x >= min && x <= max, n); return x; };\nconst oneOf = (v, n, list) => { must(list.includes(v), n); return v; };\n\nconst bin = item.binary && item.binary.cv;\nmust(bin, 'cv_required');\nconst ext = String(bin.fileExtension || String(bin.fileName || '').split('.').pop() || '').toLowerCase();\nmust(['pdf', 'docx'].includes(ext), 'cv_type');\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'cv');\nmust(buf.length > 0 && buf.length <= 5 * 1024 * 1024, 'cv_size_max_5mb');\nconst head = buf.subarray(0, 4).toString('latin1');\nmust(ext === 'pdf' ? head === '%PDF' : head.startsWith('PK'), 'cv_content');\nconst email = str(b.email, 'email', 5, 254).toLowerCase();\nmust(/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(email), 'email');\nconst phone = String(b.phone || '').replace(/[^\\d+]/g, '');\nmust(phone.length >= 7 && phone.length <= 16, 'phone');\nmust(b.consent === true || b.consent === 'true', 'consent');\nreturn [{ json: { posting_id: uuid(b.posting_id, 'posting_id'), full_name: str(b.full_name, 'full_name', 2, 120), email, phone, ext,\n  consent: true, source: 'career_site' }, binary: item.binary }];\n"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "70914490-ca0f-42d2-b149-0c7c4f28d0a2",
+      "name": "A Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        228
+      ],
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst raw = JSON.stringify(e.error !== undefined ? e.error : e);\nconst m = raw.match(/(INVALID_[A-Z_]+|CONFIG_ENV_DENIED|CV_UPLOAD_FAILED|CHECKLIST_INCOMPLETE|FORBIDDEN|NOT_FOUND|DUPLICATE|SLOT_CONFLICT|OVER_BUDGET|PENDING_ITEMS|NOT_PENDING_APPROVER|JOB_NOT_OPEN|SELF_APPROVAL|NOT_READY)/);\nlet code = /access to env vars denied/i.test(raw) ? 'CONFIG_ENV_DENIED' : m ? m[1] : (/401|403|Unauthorized|Forbidden|JWT/i.test(raw) ? 'UNAUTHORIZED' : 'INTERNAL_ERROR');\nconst map = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, DUPLICATE: 409, SLOT_CONFLICT: 409, SELF_APPROVAL: 403,\n  PENDING_ITEMS: 409, OVER_BUDGET: 422, JOB_NOT_OPEN: 422, NOT_PENDING_APPROVER: 409, NOT_READY: 409, CONFIG_ENV_DENIED: 500, CV_UPLOAD_FAILED: 502, CHECKLIST_INCOMPLETE: 409, INTERNAL_ERROR: 500 };\n// لا نُرجع تفاصيل SQL للعميل: فقط الكود\nreturn [{ json: { error: code, status: map[code] || 422 } }];\n"
+      }
+    },
+    {
+      "id": "66152268-8736-4ec2-bcbf-605326b2b5e9",
+      "name": "A Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        228
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: $json.error } }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "eb87eccb-dd47-43c9-9724-220a43b50dd8",
+      "name": "A Register",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        600,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select operational.fn_register_application($1::uuid,$2,$3,$4,$5,$6::boolean) as r",
+        "options": {
+          "queryReplacement": "={{ [$('A Validate').first().json.posting_id, $('A Validate').first().json.full_name, $('A Validate').first().json.email, $('A Validate').first().json.phone, $('A Validate').first().json.source, $('A Validate').first().json.consent] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "c0c1535b-835e-47e3-bd70-6dc85b6eaa29",
+      "name": "A Duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "441a4552-6176-4afd-9f16-7daac7e8f614",
+              "leftValue": "={{ $json.r.duplicate === true && !!$json.r.document_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9fbfc245-931c-4da9-9fd6-7493433702e0",
+      "name": "A Respond Duplicate",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        -190
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, duplicate: true, application_id: $('A Register').first().json.r.application_id, candidate_id: $('A Register').first().json.r.candidate_id, document_id: $('A Check Existing CV').first().json.r.document_id } }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "14deeca0-cfd9-4989-a9b1-9a2a62976cce",
+      "name": "A Respond Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, duplicate: $('A Register').first().json.r.duplicate, company_id: $('A Register').first().json.r.company_id, application_id: $('A Register').first().json.r.application_id, candidate_id: $('A Register').first().json.r.candidate_id, document_id: $('A Attach Document').first().json.r.document_id } }}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    },
+    {
+      "id": "b8af545f-67ed-48ad-b535-88fb6ada341a",
+      "name": "A Attach CV",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const r = $('A Register').first().json.r;\nconst v = $('A Validate').first();\nreturn [{ json: { ...r, ext: v.json.ext, path: `${r.company_id}/${r.candidate_id}/${r.application_id}.${v.json.ext}` }, binary: { cv: v.binary.cv } }];"
+      }
+    },
+    {
+      "id": "e0746d5f-7d7b-4982-97b7-7f3b9d3d970d",
+      "name": "A Upload CV",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1800,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"https://ozmdftyonxydqdzbcawx.supabase.co\" + '/storage/v1/object/cvs/' + $json.path }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-upsert",
+              "value": "true"
+            },
+            {
+              "name": "Content-Type",
+              "value": "={{ $json.ext === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "cv",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "",
+          "name": "SmartHire Supabase"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "f7ae3103-68d9-41d8-bb29-65ed3b3699db",
+      "name": "A Attach Document",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2100,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select operational.fn_attach_document($1::uuid,$2::uuid,'resume',$3) as r",
+        "options": {
+          "queryReplacement": "={{ [$('A Attach CV').first().json.company_id, $('A Attach CV').first().json.candidate_id, $('A Attach CV').first().json.path] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "dbe32f6f-2c8e-419d-8199-5a2d993eaa44",
+      "name": "A Call WF-03",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2400,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"__SMARTHIRE_N8N_WEBHOOK_BASE__\" + '/wf-03-screen-cv' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('A Attach CV').first().json.company_id, application_id: $('A Attach CV').first().json.application_id, document_id: $('A Attach Document').first().json.r.document_id }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "onError": "stopWorkflow",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "9850cfb9-d584-4e15-8869-e88f348dcde2",
+      "name": "A Notify Recruiters",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2700,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"__SMARTHIRE_N8N_WEBHOOK_BASE__\" + '/wf-13-notify' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ company_id: $('A Attach CV').first().json.company_id, event: 'candidate.registered', recipient_kind: 'role', recipient_ref: 'recruiting', related_id: $('A Attach CV').first().json.application_id, data: {}, language: 'ar' }) }}",
+        "options": {
+          "timeout": 20000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "SmartHire Internal Key"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "74ec7a1e-6783-4c05-8af1-b8c788dfd174",
+      "name": "A Log Upload Failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2100,
+        285
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select automation.fn_log_event($1::uuid,'cv.upload_failed','application',$2::uuid,'{}'::jsonb,null) as ok",
+        "options": {
+          "queryReplacement": "={{ [$('A Attach CV').first().json.company_id, $('A Attach CV').first().json.application_id] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "a509269a-4efd-5302-a566-208c0b34b895",
+      "name": "A Check Existing CV",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        780,
+        -140
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select $1::jsonb || jsonb_build_object('document_id', (select d.id from operational.candidate_documents d where d.company_id=$2::uuid and d.candidate_id=$3::uuid and d.document_type='resume' and d.storage_path in ($2::text||'/'||$3::text||'/'||$4::text||'.pdf',$2::text||'/'||$3::text||'/'||$4::text||'.docx') order by d.created_at desc limit 1)) as r",
+        "options": {
+          "queryReplacement": "={{ [JSON.stringify($json.r), $json.r.company_id, $json.r.candidate_id, $json.r.application_id] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "6eb9cac8-68eb-5e5e-8c93-e0dc9bd35400",
+      "name": "A Upload Error Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        400
+      ],
+      "parameters": {
+        "jsCode": "return [{json:{error:'CV_UPLOAD_FAILED',status:502}}];"
+      }
+    }
+  ],
+  "connections": {
+    "A Webhook": {
+      "main": [
+        [
+          {
+            "node": "A Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Format Error": {
+      "main": [
+        [
+          {
+            "node": "A Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Validate": {
+      "main": [
+        [
+          {
+            "node": "A Register",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Register": {
+      "main": [
+        [
+          {
+            "node": "A Check Existing CV",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "A Respond Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Attach CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Respond Accepted": {
+      "main": [
+        [
+          {
+            "node": "A Call WF-03",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Attach CV": {
+      "main": [
+        [
+          {
+            "node": "A Upload CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Upload CV": {
+      "main": [
+        [
+          {
+            "node": "A Attach Document",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Log Upload Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Attach Document": {
+      "main": [
+        [
+          {
+            "node": "A Respond Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Call WF-03": {
+      "main": [
+        [
+          {
+            "node": "A Notify Recruiters",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Check Existing CV": {
+      "main": [
+        [
+          {
+            "node": "A Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Log Upload Failure": {
+      "main": [
+        [
+          {
+            "node": "A Upload Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "A Upload Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A Upload Error Response": {
+      "main": [
+        [
+          {
+            "node": "A Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}

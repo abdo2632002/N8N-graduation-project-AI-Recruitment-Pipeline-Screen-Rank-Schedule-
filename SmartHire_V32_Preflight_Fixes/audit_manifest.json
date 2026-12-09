@@ -1,0 +1,501 @@
+{
+  "source": "SmartHire_V3_16_Workflows(1).zip",
+  "environment_references_removed": 92,
+  "original_nodes": 290,
+  "patched_nodes": 309,
+  "workflows": [
+    {
+      "workflow": "WF-01",
+      "file": "WF-01_Job_Requisition_Management.json",
+      "before_nodes": 19,
+      "after_nodes": 19,
+      "changed_nodes": 10,
+      "changes": [
+        "A JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "B JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "Preserved POST for both entrypoints; original ZIP already used POST. Live editor had GET.",
+        "Reject fractional headcount rather than silently truncating."
+      ]
+    },
+    {
+      "workflow": "WF-02",
+      "file": "WF-02_Candidate_Registration.json",
+      "before_nodes": 15,
+      "after_nodes": 17,
+      "changed_nodes": 13,
+      "changes": [
+        "Return real application/candidate/document IDs only after Storage + document registration; retry missing CV metadata; 502 on upload failure. Concurrent identical applications still need DB uniqueness for documents."
+      ]
+    },
+    {
+      "workflow": "WF-03",
+      "file": "WF-03_CV_Parsing_AI_Screening.json",
+      "before_nodes": 18,
+      "after_nodes": 21,
+      "changed_nodes": 15,
+      "changes": [
+        "Invalid AI scores reset to NULL; unreadable CV branches to manual review; save structured document data; no synthetic scores.",
+        "Missing context raises a clear error instead of silently stopping."
+      ]
+    },
+    {
+      "workflow": "WF-04",
+      "file": "WF-04_Candidate_Shortlisting.json",
+      "before_nodes": 26,
+      "after_nodes": 26,
+      "changed_nodes": 14,
+      "changes": [
+        "B JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "C JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "B Ranked List emits empty item so B Pack returns candidates: [] instead of no response."
+      ]
+    },
+    {
+      "workflow": "WF-05",
+      "file": "WF-05_Interview_Scheduling.json",
+      "before_nodes": 31,
+      "after_nodes": 36,
+      "changed_nodes": 25,
+      "changes": [
+        "B JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "No empty FreeBusy requests, no blind calendar fallback, use same configured calendar for availability and event, avoid .test invites, compensate confirmed DB rejection.",
+        "Missing context raises a clear error instead of silently stopping."
+      ]
+    },
+    {
+      "workflow": "WF-06",
+      "file": "WF-06_Interview_Evaluation.json",
+      "before_nodes": 16,
+      "after_nodes": 17,
+      "changed_nodes": 9,
+      "changes": [
+        "B JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "Reject fractional scores; configured feedback link. Existing auto-complete policy preserved.",
+        "Missing context raises a clear error instead of silently stopping."
+      ]
+    },
+    {
+      "workflow": "WF-07",
+      "file": "WF-07_Candidate_Decision.json",
+      "before_nodes": 21,
+      "after_nodes": 22,
+      "changed_nodes": 15,
+      "changes": [
+        "B JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "AI output validation extended; human decision and reinterview paths retained.",
+        "Missing context raises a clear error instead of silently stopping."
+      ]
+    },
+    {
+      "workflow": "WF-08",
+      "file": "WF-08_Offer_Management.json",
+      "before_nodes": 23,
+      "after_nodes": 24,
+      "changed_nodes": 15,
+      "changes": [
+        "B JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "C JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "Reject impossible dates and invalid zero valid_days.",
+        "Missing context raises a clear error instead of silently stopping."
+      ]
+    },
+    {
+      "workflow": "WF-09",
+      "file": "WF-09_Offer_Delivery_Acceptance.json",
+      "before_nodes": 24,
+      "after_nodes": 27,
+      "changed_nodes": 18,
+      "changes": [
+        "Log SMTP failure without leaking token; do not notify success on failure. Durable resend still requires DB/outbox redesign; no automatic rollback on ambiguous email delivery.",
+        "Missing context raises a clear error instead of silently stopping.",
+        "If no frontend exists, send Postman response token only to an explicitly configured staging mailbox; no invalid frontend link."
+      ]
+    },
+    {
+      "workflow": "WF-10",
+      "file": "WF-10_Background_Verification.json",
+      "before_nodes": 28,
+      "after_nodes": 28,
+      "changed_nodes": 17,
+      "changes": [
+        "B JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "C JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "Document extension must match magic bytes; explicit content type. Checklist state update needs DB/business decision (not silently changed)."
+      ]
+    },
+    {
+      "workflow": "WF-11",
+      "file": "WF-11_Ready_To_Hire.json",
+      "before_nodes": 18,
+      "after_nodes": 18,
+      "changed_nodes": 12,
+      "changes": [
+        "B JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "HRIS integration disabled/disconnected; hiring continues to closure."
+      ]
+    },
+    {
+      "workflow": "WF-12",
+      "file": "WF-12_Job_Closure.json",
+      "before_nodes": 17,
+      "after_nodes": 17,
+      "changed_nodes": 11,
+      "changes": [
+        "B JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "Optional job-board integration disabled/disconnected until configured."
+      ]
+    },
+    {
+      "workflow": "WF-13",
+      "file": "WF-13_Notifications_Reminders.json",
+      "before_nodes": 10,
+      "after_nodes": 10,
+      "changed_nodes": 5,
+      "changes": [
+        "Preserve pairedItem for multiple reminder events, independent SQL batches; SMTP routing configurable."
+      ]
+    },
+    {
+      "workflow": "WF-14",
+      "file": "WF-14_Management_Reports.json",
+      "before_nodes": 16,
+      "after_nodes": 16,
+      "changed_nodes": 8,
+      "changes": [
+        "M JWT: fixed public Supabase URL/key, keep bearer from webhook",
+        "Only active companies; strict date validation; keep undefined rates as N/A; read-only credentials preserved."
+      ]
+    },
+    {
+      "workflow": "WF-SVC-01",
+      "file": "WF-SVC-01_Application_Stage_Transition.json",
+      "before_nodes": 4,
+      "after_nodes": 7,
+      "changed_nodes": 6,
+      "changes": [
+        "Validate stage enum and return actual DB response/error, not mere receipt."
+      ]
+    },
+    {
+      "workflow": "WF-SYS-01",
+      "file": "WF-SYS-01_Global_Error_Handler.json",
+      "before_nodes": 4,
+      "after_nodes": 4,
+      "changed_nodes": 2,
+      "changes": [
+        "Admin and SMTP sender configurable without $env; error workflow linkage must be set after import."
+      ]
+    }
+  ],
+  "sql_nodes": [
+    {
+      "workflow": "WF-01",
+      "node": "A Create",
+      "query": "select operational.fn_create_requisition($1::uuid,$2::uuid,$3::uuid,$4,$5,$6::int,$7::numeric,$8::jsonb) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-01",
+      "node": "B Decide",
+      "query": "select operational.fn_decide_requisition($1::uuid,$2::uuid,$3::uuid,$4,$5) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-02",
+      "node": "A Register",
+      "query": "select operational.fn_register_application($1::uuid,$2,$3,$4,$5,$6::boolean) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-02",
+      "node": "A Attach Document",
+      "query": "select operational.fn_attach_document($1::uuid,$2::uuid,'resume',$3) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-02",
+      "node": "A Log Upload Failure",
+      "query": "select automation.fn_log_event($1::uuid,'cv.upload_failed','application',$2::uuid,'{}'::jsonb,null) as ok",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-02",
+      "node": "A Check Existing CV",
+      "query": "select $1::jsonb || jsonb_build_object('document_id', (select d.id from operational.candidate_documents d where d.company_id=$2::uuid and d.candidate_id=$3::uuid and d.document_type='resume' and d.storage_path in ($2::text||'/'||$3::text||'/'||$4::text||'.pdf',$2::text||'/'||$3::text||'/'||$4::text||'.docx') order by d.created_at desc limit 1)) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-03",
+      "node": "Context",
+      "query": "select a.id as application_id, a.company_id, d.storage_path, r.title, r.description\nfrom operational.applications a\njoin operational.job_requisitions r on r.id = a.requisition_id and r.company_id = a.company_id\njoin operational.candidate_documents d on d.candidate_id = a.candidate_id and d.company_id = a.company_id\nwhere a.id = $1::uuid and a.company_id = $2::uuid and d.id = $3::uuid and d.document_type = 'resume'",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-03",
+      "node": "Save Screening",
+      "query": "select operational.fn_save_screening($1::uuid,$2::uuid,$3::numeric,$4::jsonb) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-03",
+      "node": "Get Requisition",
+      "query": "select requisition_id from operational.applications where id = $1::uuid and company_id = $2::uuid",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-03",
+      "node": "Save Parsed Document",
+      "query": "update operational.candidate_documents d set ai_extracted_data=$4::jsonb where d.company_id=$1::uuid and d.id=$3::uuid and d.document_type='resume' and exists (select 1 from operational.applications a where a.company_id=d.company_id and a.candidate_id=d.candidate_id and a.id=$2::uuid) returning id as document_id",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-04",
+      "node": "A Ranked List",
+      "query": "select a.id as application_id, a.candidate_id, c.full_name, a.ai_match_score as screening_score,\n  a.ai_match_details ->> 'band' as band, a.ai_match_details -> 'strengths' as strengths, a.ai_match_details -> 'concerns' as concerns,\n  r.headcount, row_number() over (order by a.ai_match_score desc nulls last, a.id) as rank\nfrom operational.applications a\njoin operational.candidates c on c.id = a.candidate_id and c.company_id = a.company_id\njoin operational.job_requisitions r on r.id = a.requisition_id and r.company_id = a.company_id\nwhere a.company_id = $1::uuid and a.requisition_id = $2::uuid and a.stage = 'under_review'\norder by a.ai_match_score desc nulls last",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-04",
+      "node": "B Assert Role",
+      "query": "select operational.fn_assert_member($1::uuid, $2::uuid, 'recruiting') as ok",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-04",
+      "node": "B Ranked List",
+      "query": "select a.id as application_id, a.candidate_id, c.full_name, a.ai_match_score as screening_score,\n  a.ai_match_details ->> 'band' as band, a.ai_match_details -> 'strengths' as strengths, a.ai_match_details -> 'concerns' as concerns,\n  r.headcount, row_number() over (order by a.ai_match_score desc nulls last, a.id) as rank\nfrom operational.applications a\njoin operational.candidates c on c.id = a.candidate_id and c.company_id = a.company_id\njoin operational.job_requisitions r on r.id = a.requisition_id and r.company_id = a.company_id\nwhere a.company_id = $1::uuid and a.requisition_id = $2::uuid and a.stage = 'under_review'\norder by a.ai_match_score desc nulls last",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-04",
+      "node": "C Review",
+      "query": "select operational.fn_review_shortlist($1::uuid,$2::uuid,$3,$4::uuid,$5) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-05",
+      "node": "Context",
+      "query": "select a.id as application_id, a.candidate_id, c.full_name, c.email as candidate_email, r.title,\n  d.manager_user_id as interviewer_id, operational.fn_user_email(a.company_id,d.manager_user_id) as interviewer_email\nfrom operational.applications a\njoin operational.candidates c on c.id = a.candidate_id and c.company_id = a.company_id\njoin operational.job_requisitions r on r.id = a.requisition_id and r.company_id = a.company_id\nleft join operational.departments d on d.id = r.department_id and d.company_id = r.company_id\nwhere a.id = $1::uuid and a.company_id = $2::uuid",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-05",
+      "node": "DB Busy Slots",
+      "query": "select scheduled_at, duration_minutes from operational.interviews\nwhere company_id = $1::uuid and interviewer_user_id = $2::uuid and status in ('scheduled','rescheduled')\n  and scheduled_at between now() and now() + interval '14 days'",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-05",
+      "node": "Save Interview",
+      "query": "select operational.fn_schedule_interview($1::uuid,$2::uuid,$3::uuid,$4::timestamptz,'video',$5,$6,null) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-05",
+      "node": "B Manage",
+      "query": "select operational.fn_manage_interview($1::uuid,$2::uuid,$3,$4::timestamptz,$5::uuid,$6) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-06",
+      "node": "S Auto Complete Interviews",
+      "query": "select * from operational.fn_auto_complete_interviews()",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-06",
+      "node": "A Get Interview",
+      "query": "select company_id, id as interview_id, interviewer_user_id, application_id from operational.interviews where id = $1::uuid and company_id = $2::uuid",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-06",
+      "node": "B Submit Feedback",
+      "query": "select operational.fn_submit_feedback($1::uuid,$2::uuid,$3::uuid,$4::int,$5::int,$6::int,$7::int,$8::int,$9,$10) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-07",
+      "node": "A Gather Feedback",
+      "query": "select jsonb_build_object(\n  'job', r.title,\n  'screening_score', a.ai_match_score,\n  'aggregate', operational.fn_aggregate_feedback($1::uuid, a.id),\n  'feedback', coalesce((select jsonb_agg(jsonb_build_object('technical', f.technical_score, 'communication', f.communication_score,\n      'problem_solving', f.problem_solving_score, 'experience_fit', f.experience_score, 'culture_fit', f.culture_score,\n      'overall', f.overall_score, 'recommendation', case f.recommendation when 'strong_yes' then 'strong_hire' when 'yes' then 'hire' when 'neutral' then 'hold' when 'no' then 'no_hire' when 'strong_no' then 'no_hire' else f.recommendation end, 'comments', left(coalesce(f.comments, ''), 1500)))\n    from operational.interview_feedback f join operational.interviews i on i.id = f.interview_id and i.company_id = $1::uuid\n    where i.application_id = a.id and f.company_id = i.company_id), '[]'::jsonb)) as d\nfrom operational.applications a join operational.job_requisitions r on r.id = a.requisition_id and r.company_id = a.company_id\nwhere a.id = $2::uuid and a.company_id = $1::uuid",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-07",
+      "node": "A Log AI Suggestion",
+      "query": "select automation.fn_log_event($1::uuid,'decision.ai_suggestion','application',$2::uuid,$3::jsonb,null) as ok",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-07",
+      "node": "B Decide",
+      "query": "select operational.fn_decide_candidate($1::uuid,$2::uuid,$3,$4::uuid,$5) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-08",
+      "node": "A Context",
+      "query": "select r.title, coalesce(r.budget,r.salary_max) as budget, cd.full_name from operational.applications a\njoin operational.job_requisitions r on r.id = a.requisition_id and r.company_id = a.company_id\njoin operational.candidates cd on cd.id = a.candidate_id and cd.company_id = a.company_id\nwhere a.id = $1::uuid and a.company_id = $2::uuid",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-08",
+      "node": "B Create Offer",
+      "query": "select operational.fn_create_offer($1::uuid,$2::uuid,$3::uuid,$4,$5::numeric,$6,$7::jsonb,$8::date,$9::int,$10) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-08",
+      "node": "C Decide Offer",
+      "query": "select operational.fn_decide_offer($1::uuid,$2::uuid,$3::uuid,$4,$5) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-09",
+      "node": "A Context",
+      "query": "select o.id as offer_id, o.company_id, o.job_title as title, o.salary, o.currency, o.benefits, o.start_date, o.valid_days, o.terms,\n  cd.id as candidate_id, cd.full_name, cd.email, co.name as company_name\nfrom operational.offers o\njoin operational.applications a on a.id = o.application_id and a.company_id = o.company_id\njoin operational.candidates cd on cd.id = a.candidate_id and cd.company_id = a.company_id\njoin operational.companies co on co.id = o.company_id\nwhere o.id = $1::uuid and o.company_id = $2::uuid and o.offer_status = 'approved'",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-09",
+      "node": "A Mark Sent",
+      "query": "select operational.fn_mark_offer_sent($1::uuid,$2::uuid,$3) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-09",
+      "node": "B Offer Response",
+      "query": "select operational.fn_offer_response($1,$2) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-09",
+      "node": "S Expire Offers",
+      "query": "select * from operational.fn_expire_offers()",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-09",
+      "node": "A Log Delivery Failure",
+      "query": "select automation.fn_log_event($1::uuid,'offer.delivery_failed','offers',$2::uuid,'{}'::jsonb,null) as ok",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-10",
+      "node": "A Start Check",
+      "query": "select operational.fn_start_background_check($1::uuid,$2::uuid,$3::jsonb) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-10",
+      "node": "B Get Target",
+      "query": "select operational.fn_get_upload_target($1::uuid,$2::uuid,$3::uuid,$4,$5) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-10",
+      "node": "B Save Document",
+      "query": "select operational.fn_attach_document($1::uuid,$2::uuid,$3,$4,$5::uuid) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-10",
+      "node": "C Update Check",
+      "query": "select operational.fn_update_background_check($1::uuid,$2::uuid,$3,$4,$5::uuid) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-11",
+      "node": "A Check Readiness",
+      "query": "select operational.fn_ready_to_hire_check($1::uuid,$2::uuid,'[\"identity\",\"education\"]'::jsonb) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-11",
+      "node": "A Mark Ready",
+      "query": "select operational.fn_transition_application($1::uuid,$2::uuid,'ready_to_hire',null,'all_hiring_conditions_met') as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-11",
+      "node": "B Confirm Hire",
+      "query": "select operational.fn_confirm_hire($1::uuid,$2::uuid,$3::uuid,'[\"identity\",\"education\"]'::jsonb) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-12",
+      "node": "A Closure Check",
+      "query": "select operational.fn_requisition_closure_check($1::uuid,$2::uuid) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-12",
+      "node": "A Close",
+      "query": "select operational.fn_close_requisition($1::uuid,$2::uuid,'filled',null,false) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-12",
+      "node": "B Close",
+      "query": "select operational.fn_close_requisition($1::uuid,$2::uuid,$3,$4::uuid,$5::boolean) as r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-13",
+      "node": "Due Reminders",
+      "query": "select * from automation.fn_due_reminders()",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-13",
+      "node": "Resolve & Claim",
+      "query": "select $1::uuid as company_id, r.r_user_id as user_id, r.r_email as email,\n  automation.fn_enqueue_notification($1::uuid, r.r_user_id, $4, $5, $6,\n     $7 || ':' || coalesce(r.r_user_id::text, lower(r.r_email)), $8::jsonb) as q,\n  $7 || ':' || coalesce(r.r_user_id::text, lower(r.r_email)) as dedupe_key, $9::text as subject, $10::text as html\nfrom automation.fn_resolve_recipients($1::uuid, $2, $3) r",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-13",
+      "node": "Mark Sent",
+      "query": "select automation.fn_mark_notification($1::uuid,$2::uuid,$3,'sent',null) as ok",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-13",
+      "node": "Mark Failed (release key)",
+      "query": "select automation.fn_mark_notification($1::uuid,$2::uuid,$3,'failed',$4) as ok",
+      "credential": "SmartHire Postgres"
+    },
+    {
+      "workflow": "WF-14",
+      "node": "S Companies",
+      "query": "select id as company_id from operational.companies where status='active'",
+      "credential": "SmartHire Postgres (Read-only)"
+    },
+    {
+      "workflow": "WF-14",
+      "node": "S KPIs",
+      "query": "select reporting.fn_report_kpis($1::uuid,$2::date,$3::date,null) as k",
+      "credential": "SmartHire Postgres (Read-only)"
+    },
+    {
+      "workflow": "WF-14",
+      "node": "S Recipients",
+      "query": "select string_agg(r_email, ',') as to_list from automation.fn_resolve_recipients($1::uuid,'role','admin')",
+      "credential": "SmartHire Postgres (Read-only)"
+    },
+    {
+      "workflow": "WF-14",
+      "node": "M KPIs",
+      "query": "select reporting.fn_report_kpis($1::uuid,$2::date,$3::date,$4::uuid) as k",
+      "credential": "SmartHire Postgres (Read-only)"
+    },
+    {
+      "workflow": "WF-SVC-01",
+      "node": "Transition",
+      "query": "select operational.fn_transition_application($1::uuid,$2::uuid,$3,$4::uuid,$5) as r",
+      "credential": "SmartHire Postgres"
+    }
+  ],
+  "sql_prepared_live": 51,
+  "sql_prepared_note": "PREPARE only; no SQL business execution. Live PostgreSQL returned 51 prepared queries.",
+  "critical_cross_workflow_dispatches_stop_on_error": 10
+}

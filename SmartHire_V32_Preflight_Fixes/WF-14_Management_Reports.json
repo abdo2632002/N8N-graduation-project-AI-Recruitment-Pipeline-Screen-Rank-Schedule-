@@ -1,0 +1,498 @@
+{
+  "name": "WF-14 | Management Reports",
+  "nodes": [
+    {
+      "id": "9e1f4865-0bca-4035-8476-005b75aba2f7",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        -380
+      ],
+      "parameters": {
+        "content": "(S) كل أحد 08:00: تقرير آخر 7 أيام لكل شركة -> إيميل HTML + CSV لمدراء الشركة.\n(M) wf-14-report: استدعاء يدوي (JWT) يرجع KPIs كـ JSON.\nقراءة فقط: استخدم اتصال Postgres للقراءة (SmartHire Postgres (Read-only)) المصرّح له بدالة reporting.fn_report_kpis و automation.fn_resolve_recipients (مع SELECT المطلوب).\n\nV3.1 staging: requires 06_workflow_compatibility.sql, test credentials, private buckets where applicable. Import inactive. No live candidate data.",
+        "height": 340,
+        "width": 520
+      }
+    },
+    {
+      "id": "3c89ac3c-ae86-4b2f-9c13-80e8bc5ba6e7",
+      "name": "S Weekly Sunday 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "55cec731-86ae-4048-ad1a-0d4ed57d584b",
+      "name": "S Companies",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        300,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select id as company_id from operational.companies where status='active'",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres (Read-only)"
+        }
+      }
+    },
+    {
+      "id": "bfd0858e-bef5-4cd2-a11b-1e66181a7b65",
+      "name": "S Period",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const to = DateTime.now().minus({ days: 1 }); const from = to.minus({ days: 6 });\nreturn { json: { company_id: $json.company_id, from: from.toISODate(), to: to.toISODate() } };",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "39106529-d900-4062-85e2-ca5f9e3508c2",
+      "name": "S KPIs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        900,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select reporting.fn_report_kpis($1::uuid,$2::date,$3::date,null) as k",
+        "options": {
+          "queryReplacement": "={{ [$json.company_id, $json.from, $json.to] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres (Read-only)"
+        }
+      },
+      "retryOnFail": true
+    },
+    {
+      "id": "b61ff151-2d09-45a4-bc82-353bac8ea8e0",
+      "name": "S Recipients",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select string_agg(r_email, ',') as to_list from automation.fn_resolve_recipients($1::uuid,'role','admin')",
+        "options": {
+          "queryReplacement": "={{ [$('S Period').item.json.company_id] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres (Read-only)"
+        }
+      }
+    },
+    {
+      "id": "240be0bb-2e83-4225-95ac-17f3bff1b47a",
+      "name": "S Build Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const k = $('S KPIs').item.json.k;\nconst per = $('S Period').item.json;\nconst rows = [['Total Requisitions', k.total_requisitions], ['Open Requisitions', k.open_requisitions], ['Total Candidates', k.total_candidates],\n  ['Total Applications', k.total_applications], ['Shortlisted Candidates', k.shortlisted], ['Interviews Completed', k.interviews_completed],\n  ['Offers Sent', k.offers_sent], ['Offers Accepted', k.offers_accepted], ['Hires Completed', k.hires_completed],\n  ['Time to Hire (days)', k.time_to_hire_days], ['Offer Acceptance Rate %', k.offer_acceptance_rate], ['Shortlist Rate %', k.shortlist_rate],\n  ['Screening Conversion Rate %', k.screening_conversion_rate]];\nconst cell = v => (v === null || v === undefined) ? '-' : String(v);\nconst html = `<div dir=\"rtl\" style=\"font-family:Tahoma,Arial,sans-serif\"><h2>تقرير التوظيف الأسبوعي (${per.from} → ${per.to})</h2><table border=\"1\" cellpadding=\"6\" style=\"border-collapse:collapse\">${rows.map(r => `<tr><td>${r[0]}</td><td><b>${cell(r[1])}</b></td></tr>`).join('')}</table></div>`;\nconst csv = '\\ufeffKPI,Value\\n' + rows.map(r => r[0] + ',' + cell(r[1])).join('\\n');\nconst bin = await this.helpers.prepareBinaryData(Buffer.from(csv, 'utf8'), `recruitment-kpis-${per.from}_${per.to}.csv`, 'text/csv');\nreturn { json: { company_id: per.company_id, to_list: $json.to_list, subject: `تقرير التوظيف ${per.from} → ${per.to}`, html }, binary: { data: bin } };"
+      }
+    },
+    {
+      "id": "d34a031b-a9ba-42fd-9381-7fec6fc089d8",
+      "name": "S Has Recipients?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1800,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "93d3d602-6976-472c-80d5-83d657abe945",
+              "leftValue": "={{ !!$json.to_list }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0b38841f-91e2-418d-a7f9-630a94840189",
+      "name": "S Send Report",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2100,
+        0
+      ],
+      "parameters": {
+        "fromEmail": "={{ \"__SMARTHIRE_MAIL_FROM__\" }}",
+        "toEmail": "={{ \"__SMARTHIRE_TEST_MAILBOX__\" || ($json.to_list) }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {
+          "attachments": "data"
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "",
+          "name": "SmartHire SMTP"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "864791b7-d6cd-491d-a372-44904d8ec0db",
+      "name": "M Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        570
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wf-14-report",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "60f81a90-98c8-4df0-bfcd-126928c6eb04"
+    },
+    {
+      "id": "308a4e8a-8a9e-45b4-b6e9-f74657bf3e4b",
+      "name": "M Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        570
+      ],
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst must = (c, m) => { if (!c) throw new Error('INVALID_INPUT: ' + m); };\nconst uuid = (v, n) => { must(typeof v === 'string' && UUID.test(v), n); return v.toLowerCase(); };\nconst str = (v, n, min, max) => { must(typeof v === 'string', n); const s = v.trim(); must(s.length >= min && s.length <= max, n); return s; };\nconst optStr = (v, n, max) => { if (v === undefined || v === null || v === '') return null; return str(v, n, 1, max); };\nconst num = (v, n, min, max) => { must((typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')), n); const x = Number(v); must(Number.isFinite(x) && x >= min && x <= max, n); return x; };\nconst oneOf = (v, n, list) => { must(list.includes(v), n); return v; };\n\nconst from = String(b.from || ''), to = String(b.to || '');\nmust(/^\\d{4}-\\d{2}-\\d{2}$/.test(from) && /^\\d{4}-\\d{2}-\\d{2}$/.test(to) && from <= to, 'period');\nconst realDate = s => !isNaN(new Date(s).getTime()) && new Date(s).toISOString().slice(0,10)===s;\nmust(realDate(from) && realDate(to) && (new Date(to)-new Date(from))/86400000 <= 366, 'period');\nreturn [{ json: { company_id: uuid(b.company_id, 'company_id'), from, to } }];\n"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "8d7a0800-df9f-4dea-a2ab-f8a9ff5d9901",
+      "name": "M Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        798
+      ],
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst raw = JSON.stringify(e.error !== undefined ? e.error : e);\nconst m = raw.match(/(INVALID_[A-Z_]+|CONFIG_ENV_DENIED|CV_UPLOAD_FAILED|CHECKLIST_INCOMPLETE|FORBIDDEN|NOT_FOUND|DUPLICATE|SLOT_CONFLICT|OVER_BUDGET|PENDING_ITEMS|NOT_PENDING_APPROVER|JOB_NOT_OPEN|SELF_APPROVAL|NOT_READY)/);\nlet code = /access to env vars denied/i.test(raw) ? 'CONFIG_ENV_DENIED' : m ? m[1] : (/401|403|Unauthorized|Forbidden|JWT/i.test(raw) ? 'UNAUTHORIZED' : 'INTERNAL_ERROR');\nconst map = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, DUPLICATE: 409, SLOT_CONFLICT: 409, SELF_APPROVAL: 403,\n  PENDING_ITEMS: 409, OVER_BUDGET: 422, JOB_NOT_OPEN: 422, NOT_PENDING_APPROVER: 409, NOT_READY: 409, CONFIG_ENV_DENIED: 500, CV_UPLOAD_FAILED: 502, CHECKLIST_INCOMPLETE: 409, INTERNAL_ERROR: 500 };\n// لا نُرجع تفاصيل SQL للعميل: فقط الكود\nreturn [{ json: { error: code, status: map[code] || 422 } }];\n"
+      }
+    },
+    {
+      "id": "7b5d6aa1-d36b-4deb-b7c1-a914f17c58d3",
+      "name": "M Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        798
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: $json.error } }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "d0b5281e-3a78-4645-9cc3-8be9ec2875ca",
+      "name": "M JWT",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        600,
+        570
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://ozmdftyonxydqdzbcawx.supabase.co/auth/v1/user",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $('M Webhook').first().json.headers.authorization || '' }}"
+            },
+            {
+              "name": "apikey",
+              "value": "REPLACE_WITH_SUPABASE_ANON_KEY"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "7aadd4db-56a6-4801-b0cd-47803db9d429",
+      "name": "M KPIs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        900,
+        570
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select reporting.fn_report_kpis($1::uuid,$2::date,$3::date,$4::uuid) as k",
+        "options": {
+          "queryReplacement": "={{ [$('M Validate').first().json.company_id, $('M Validate').first().json.from, $('M Validate').first().json.to, $('M JWT').first().json.id] }}",
+          "queryBatching": "independently"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "SmartHire Postgres (Read-only)"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "dc9cd44c-803b-4017-95bb-aeb184e80861",
+      "name": "M Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        570
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, kpis: $json.k } }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "S Weekly Sunday 08:00": {
+      "main": [
+        [
+          {
+            "node": "S Companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "S Companies": {
+      "main": [
+        [
+          {
+            "node": "S Period",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "S Period": {
+      "main": [
+        [
+          {
+            "node": "S KPIs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "S KPIs": {
+      "main": [
+        [
+          {
+            "node": "S Recipients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "S Recipients": {
+      "main": [
+        [
+          {
+            "node": "S Build Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "S Build Report": {
+      "main": [
+        [
+          {
+            "node": "S Has Recipients?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "S Has Recipients?": {
+      "main": [
+        [
+          {
+            "node": "S Send Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M Webhook": {
+      "main": [
+        [
+          {
+            "node": "M Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M Format Error": {
+      "main": [
+        [
+          {
+            "node": "M Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M Validate": {
+      "main": [
+        [
+          {
+            "node": "M JWT",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "M Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M JWT": {
+      "main": [
+        [
+          {
+            "node": "M KPIs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "M Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M KPIs": {
+      "main": [
+        [
+          {
+            "node": "M Respond",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "M Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}
