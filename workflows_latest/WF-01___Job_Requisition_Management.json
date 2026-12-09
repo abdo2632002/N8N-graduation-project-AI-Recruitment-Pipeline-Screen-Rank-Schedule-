@@ -89,7 +89,7 @@
             },
             {
               "name": "apikey",
-              "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im96bWRmdHlvbnh5ZHFkemJjYXd4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwNjIzNTgsImV4cCI6MjExMTYzODM1OH0.W_eNW7_yIt_g8l_1eP0Q41lRnVFbigacPQNRcESuZKk"
+              "value": "REPLACE_WITH_SUPABASE_ANON_KEY"
             }
           ]
         },
@@ -267,7 +267,7 @@
             },
             {
               "name": "apikey",
-              "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im96bWRmdHlvbnh5ZHFkemJjYXd4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwNjIzNTgsImV4cCI6MjExMTYzODM1OH0.W_eNW7_yIt_g8l_1eP0Q41lRnVFbigacPQNRcESuZKk"
+              "value": "REPLACE_WITH_SUPABASE_ANON_KEY"
             }
           ]
         },
