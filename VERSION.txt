@@ -1,5 +1,0 @@
-SmartHire AI (Staging Frontend &Sanitized Workflows Handover)
-Version: 0.2.0-staging
-Checkpoint Date: 2026-12-07
-Active Verified Staging Tenant: NovaTech Egypt (78ccc173-460a-4014-b0aa-212ce9de2de7)
-Repository: https://github.com/abdo2632002/smarthire-ai (Private)
