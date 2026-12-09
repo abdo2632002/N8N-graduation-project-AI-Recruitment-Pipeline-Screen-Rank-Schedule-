@@ -1,19 +1,23 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, ArrowRight, Building2, Lock, Mail, ShieldCheck } from "lucide-react";
 import { PublicHeader } from "@/components/layout/PublicHeader";
 import { useApp } from "@/components/providers/AppProviders";
 
-export default function LoginPage() {
+function LoginFormContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { pushToast } = useApp();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Get redirect URL from query params (e.g., from company creation flow)
+  const redirectTo = searchParams.get("redirect") || "/dashboard";
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -23,19 +27,31 @@ export default function LoginPage() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, redirect: redirectTo }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         setError(data.message || "Sign-in failed.");
         return;
       }
+      
+      if (data.onboardingRequired) {
+        pushToast({
+          tone: "info",
+          title: "Welcome!",
+          description: "Let's create your company to get started.",
+        });
+        router.push("/company/new");
+        router.refresh();
+        return;
+      }
+      
       pushToast({
         tone: "success",
         title: "Signed in",
         description: `Active company: ${data.activeCompany?.name || "Workspace"}`,
       });
-      router.push("/dashboard");
+      router.push(data.redirectTo || "/dashboard");
       router.refresh();
     } catch {
       setError("Network error while signing in. Verify local server is running.");
@@ -192,5 +208,29 @@ export default function LoginPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+function LoadingFallback() {
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-navy-950">
+      <PublicHeader />
+      <div className="mx-auto grid max-w-5xl gap-8 px-4 py-12 sm:px-6 lg:grid-cols-12 lg:py-16">
+        <div className="lg:col-span-6">
+          <div className="card-surface p-8 text-center">
+            <div className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-teal-600 border-t-transparent" />
+            <p className="mt-4 text-slate-600 dark:text-slate-400">Loading…</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<LoadingFallback />}>
+      <LoginFormContent />
+    </Suspense>
   );
 }

@@ -5,7 +5,7 @@ import {
   candidateApplySchema,
   validateCvBuffer,
 } from "@/lib/validators/workflows";
-import { GatewayError, invokeWorkflow } from "@/lib/n8n/gateway";
+import { GatewayError, invokeWorkflow, type InvokeWorkflowParams } from "@/lib/n8n/gateway";
 import { recordDiagnosticsEntry } from "@/lib/n8n/diagnostics-store";
 
 export async function POST(request: NextRequest) {
@@ -71,7 +71,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await invokeWorkflow({
+    const applyParams: InvokeWorkflowParams = {
       path: "wf-02-candidate-apply",
       multipartFields: {
         posting_id: parsed.data.posting_id,
@@ -89,7 +89,9 @@ export async function POST(request: NextRequest) {
             : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         buffer,
       },
-    });
+    };
+
+    const result = await invokeWorkflow(applyParams);
 
     recordDiagnosticsEntry(posting.company_id, null, result);
 

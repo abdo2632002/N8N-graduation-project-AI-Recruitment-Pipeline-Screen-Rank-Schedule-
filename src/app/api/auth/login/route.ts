@@ -8,6 +8,7 @@ import { DatabaseConfigError, DatabaseQueryError } from "@/lib/db/pool";
 const loginSchema = z.object({
   email: z.string().trim().email().max(254),
   password: z.string().min(1).max(1024),
+  redirect: z.string().max(500).optional(),
 });
 
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
@@ -42,6 +43,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const redirectTo = parsed.data.redirect || "/dashboard";
+
     const supabase = await createSupabaseServerClient();
     const { data, error } = await supabase.auth.signInWithPassword({
       email: parsed.data.email,
@@ -65,16 +68,24 @@ export async function POST(request: NextRequest) {
     ]);
 
     if (companies.length === 0) {
-      await supabase.auth.signOut();
-      return NextResponse.json(
+      // User has no company - redirect to company creation instead of error
+      const response = NextResponse.json(
         {
-          ok: false,
-          error: "NO_COMPANY_MEMBERSHIP",
-          message:
-            "This account has no active membership in any configured staging company (check operational.company_members and TEST_COMPANY_IDS).",
+          ok: true,
+          user: {
+            id: data.user.id,
+            email: data.user.email,
+            fullName: profile?.full_name || null,
+          },
+          companies: [],
+          activeCompany: null,
+          redirectTo: "/company/new",
+          onboardingRequired: true,
         },
-        { status: 403 }
+        { status: 200, headers: { "Cache-Control": "no-store" } }
       );
+      // Don't set active company cookie since they have no companies yet
+      return response;
     }
 
     const activeCompany = companies[0];
@@ -88,6 +99,7 @@ export async function POST(request: NextRequest) {
         },
         companies,
         activeCompany,
+        redirectTo,
       },
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );

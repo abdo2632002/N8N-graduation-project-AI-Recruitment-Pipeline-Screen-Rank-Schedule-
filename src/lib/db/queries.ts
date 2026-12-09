@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { readQuery } from "@/lib/db/pool";
-import { getAllowedCompanyIds } from "@/lib/config";
 import type {
   ApplicationDetailsRecord,
   BackgroundCheckRecord,
@@ -24,8 +23,9 @@ import type {
 export async function getUserMemberships(
   userId: string
 ): Promise<CompanyMembership[]> {
-  const allowed = getAllowedCompanyIds();
-  if (allowed.length === 0) return [];
+  // NOTE: Do NOT scope memberships by TEST_COMPANY_IDS.
+  // A newly onboarded company must appear in Active Company immediately,
+  // even before its id is added to any staging allowlist.
   return readQuery<CompanyMembership>(
     `SELECT c.id, c.name, m.role, c.industry, c.country, c.subscription_plan, c.status
      FROM operational.company_members m
@@ -33,9 +33,8 @@ export async function getUserMemberships(
      WHERE m.user_id = $1::uuid
        AND m.is_active = true
        AND c.status = 'active'
-       AND c.id = ANY($2::uuid[])
      ORDER BY c.name ASC`,
-    [userId, allowed]
+    [userId]
   );
 }
 
@@ -194,10 +193,10 @@ export async function getApprovalsInbox(
   );
 }
 
-// Narrowly scoped PUBLIC Career Portal reads — strictly published postings for active configured companies
+// Public Career Portal reads — published postings for any active company.
+// Not restricted to TEST_COMPANY_IDS so a freshly onboarded company's
+// published requisition is reachable at its Career Portal URL.
 export async function getPublishedJobPostings(): Promise<JobPostingRecord[]> {
-  const allowed = getAllowedCompanyIds();
-  if (allowed.length === 0) return [];
   return readQuery<JobPostingRecord>(
     `SELECT p.id, p.company_id, c.name AS company_name, p.requisition_id,
             d.name AS department_name, p.posting_title, p.posting_description,
@@ -210,19 +209,15 @@ export async function getPublishedJobPostings(): Promise<JobPostingRecord[]> {
      WHERE p.status = 'published'
        AND r.status = 'published'
        AND c.status = 'active'
-       AND c.id = ANY($1::uuid[])
        AND (p.expires_at IS NULL OR p.expires_at > now())
      ORDER BY p.published_at DESC NULLS LAST, p.created_at DESC
-     LIMIT 100`,
-    [allowed]
+     LIMIT 100`
   );
 }
 
 export async function getPublishedJobPostingById(
   postingId: string
 ): Promise<JobPostingRecord | null> {
-  const allowed = getAllowedCompanyIds();
-  if (allowed.length === 0) return null;
   const rows = await readQuery<JobPostingRecord>(
     `SELECT p.id, p.company_id, c.name AS company_name, p.requisition_id,
             d.name AS department_name, p.posting_title, p.posting_description,
@@ -236,10 +231,9 @@ export async function getPublishedJobPostingById(
        AND p.status = 'published'
        AND r.status = 'published'
        AND c.status = 'active'
-       AND c.id = ANY($2::uuid[])
        AND (p.expires_at IS NULL OR p.expires_at > now())
      LIMIT 1`,
-    [postingId, allowed]
+    [postingId]
   );
   return rows[0] || null;
 }

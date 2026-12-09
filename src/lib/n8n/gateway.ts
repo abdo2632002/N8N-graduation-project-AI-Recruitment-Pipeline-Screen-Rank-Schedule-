@@ -3,6 +3,7 @@ import { scrubSensitiveData } from "@/lib/security/scrub";
 import {
   WORKFLOW_ENDPOINTS,
   mapWorkflowError,
+  type WorkflowAuthType,
   type WorkflowEndpointSpec,
 } from "@/lib/n8n/catalog";
 import type { WorkflowExecutionResult } from "@/types/domain";
@@ -19,6 +20,11 @@ export interface InvokeWorkflowParams {
   };
   userAccessToken?: string;
   useTestWebhook?: boolean;
+  /**
+   * Staging-only override for endpoints whose live n8n webhook credential
+   * differs from the catalog.
+   */
+  authOverride?: WorkflowAuthType;
   env?: NodeJS.ProcessEnv;
   fetcher?: typeof fetch;
 }
@@ -50,7 +56,9 @@ export async function invokeWorkflow(
     );
   }
 
-  if (spec.auth === "internal" && !cfg.enableInternalTests) {
+  const authType: WorkflowAuthType = params.authOverride ?? spec.auth;
+
+  if (authType === "internal" && !cfg.enableInternalTests) {
     throw new GatewayError(
       403,
       "INTERNAL_TESTS_DISABLED",
@@ -74,12 +82,12 @@ export async function invokeWorkflow(
     "ngrok-skip-browser-warning": "1",
   };
 
-  if (spec.auth === "jwt") {
+  if (authType === "jwt") {
     if (!params.userAccessToken) {
       throw new GatewayError(401, "UNAUTHORIZED", "User JWT is required");
     }
     headers.Authorization = `Bearer ${params.userAccessToken}`;
-  } else if (spec.auth === "internal") {
+  } else if (authType === "internal") {
     if (!isHeaderNameSafe(cfg.n8nInternalHeaderName) || !cfg.n8nInternalKey) {
       throw new GatewayError(
         503,
@@ -88,7 +96,7 @@ export async function invokeWorkflow(
       );
     }
     headers[cfg.n8nInternalHeaderName] = cfg.n8nInternalKey;
-  } else if (spec.auth === "portal") {
+  } else if (authType === "portal") {
     if (!isHeaderNameSafe(cfg.n8nPortalHeaderName) || !cfg.n8nPortalKey) {
       throw new GatewayError(
         503,

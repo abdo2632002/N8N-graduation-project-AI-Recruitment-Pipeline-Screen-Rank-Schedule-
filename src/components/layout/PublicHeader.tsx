@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { Activity, Briefcase, Languages, LogIn, Moon, Sun } from "lucide-react";
+import { Activity, Briefcase, Languages, LogIn, Moon, Plus, Sun } from "lucide-react";
 import { useApp } from "@/components/providers/AppProviders";
 
 export function PublicHeader() {
@@ -60,6 +60,10 @@ export function PublicHeader() {
               <Moon className="h-3.5 w-3.5" />
             )}
           </button>
+          <Link href="/company/new" className="btn-secondary px-3.5 py-1.5 text-xs hidden sm:inline-flex">
+            <Plus className="h-3.5 w-3.5" />
+            {t.common.startCompany}
+          </Link>
           <Link href="/login" className="btn-primary px-3.5 py-1.5 text-xs">
             <LogIn className="h-3.5 w-3.5" />
             {t.common.signIn}

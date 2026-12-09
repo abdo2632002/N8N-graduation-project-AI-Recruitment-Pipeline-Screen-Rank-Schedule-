@@ -94,6 +94,14 @@ export interface SessionContext {
   activeCompany: CompanyMembership;
 }
 
+/** Authenticated session that may not yet have a company (onboarding). */
+export interface OnboardingSession {
+  user: SessionUser;
+  accessToken: string;
+  companies: CompanyMembership[];
+  activeCompany: CompanyMembership | null;
+}
+
 export interface DepartmentRecord {
   id: string;
   company_id: string;

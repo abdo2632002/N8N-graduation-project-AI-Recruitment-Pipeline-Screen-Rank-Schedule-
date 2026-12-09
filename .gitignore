@@ -32,3 +32,6 @@ Thumbs.db
 coverage/
 *.tsbuildinfo
 next-env.d.ts
+
+# Handoff document (generated, contains secrets)
+FRONTEND_FULL_HANDOFF.md

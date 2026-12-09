@@ -39,6 +39,7 @@ export const dictionaries = {
       internalDisabled:
         "Internal workflow triggers are disabled (ENABLE_INTERNAL_TESTS=false). Verify staging email/calendar redirection before enabling.",
       readOnlyNotice: "Read-only view (no approved mutation endpoint exists).",
+      startCompany: "Start a New Company",
     },
     stages: {
       applied: "Applied",
@@ -100,6 +101,7 @@ export const dictionaries = {
       internalDisabled:
         "الاستدعاءات الداخلية معطّلة (ENABLE_INTERNAL_TESTS=false). تأكد من توجيه البريد والتقويم قبل التفعيل.",
       readOnlyNotice: "عرض للقراءة فقط (لا يوجد مسار تعديل معتمد في الخلفية).",
+      startCompany: "بدء شركة جديدة",
     },
     stages: {
       applied: "تم التقديم",

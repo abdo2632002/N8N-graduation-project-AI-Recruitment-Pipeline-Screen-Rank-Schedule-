@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/auth/supabase";
 import { getUserMemberships, getUserProfile } from "@/lib/db/queries";
 import { isValidUuid } from "@/lib/config";
-import type { SessionContext } from "@/types/domain";
+import type { OnboardingSession, SessionContext } from "@/types/domain";
 
 export const ACTIVE_COMPANY_COOKIE = "smarthire_company_id";
 
@@ -136,5 +136,49 @@ export async function requireApiSession(
     accessToken: session.access_token,
     companies: memberships,
     activeCompany,
+  };
+}
+
+/**
+ * Session for onboarding: allows authenticated users WITHOUT company membership.
+ * Used for company creation by new users who signed up but don't have a company yet.
+ * Returns SessionContext with empty companies array and null activeCompany.
+ */
+export async function requireApiSessionForOnboarding(): Promise<OnboardingSession> {
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+    error: userError,
+  } = await supabase.auth.getUser();
+
+  if (userError || !user || !isValidUuid(user.id)) {
+    throw new AuthError(401, "UNAUTHORIZED", "Authentication required");
+  }
+
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  if (!session?.access_token) {
+    throw new AuthError(401, "UNAUTHORIZED", "Session expired — sign in again");
+  }
+
+  const [memberships, profile] = await Promise.all([
+    getUserMemberships(user.id),
+    getUserProfile(user.id).catch(() => null),
+  ]);
+
+  // For onboarding, we ALLOW zero memberships
+  // The user will create a company and become company_admin
+
+  return {
+    user: {
+      id: user.id,
+      email: user.email || "",
+      fullName: profile?.full_name || null,
+    },
+    accessToken: session.access_token,
+    companies: memberships, // May be empty
+    activeCompany: null,
   };
 }
