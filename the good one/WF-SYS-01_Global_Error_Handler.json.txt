@@ -1,0 +1,248 @@
+{
+  "id": "BeQNft77lg4s782u",
+  "name": "WF-SYS-01 | Global Error Handler",
+  "description": null,
+  "active": true,
+  "activeVersionId": "ced19f31-70d8-471e-ab7f-65a2833a00e2",
+  "createdAt": "2026-12-01T11:39:38.074Z",
+  "updatedAt": "2026-12-07T00:49:55.440Z",
+  "isArchived": false,
+  "versionId": "ced19f31-70d8-471e-ab7f-65a2833a00e2",
+  "versionCounter": 10,
+  "sourceWorkflowId": null,
+  "triggerCount": 0,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "عيّنه كـ Error Workflow في إعدادات كل Workflow. يصنّف الخطأ ويُبلغ المسؤول (ADMIN_EMAIL). لا يحتوي بيانات مرشحين.\n\nV3.1 staging: requires 06_workflow_compatibility.sql, test credentials, private buckets where applicable. Import inactive. No live candidate data.",
+        "height": 340,
+        "width": 520
+      },
+      "id": "73c52013-2d2c-4f66-8bba-febf26ae5e83",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        912,
+        480
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "178cfff4-6a20-42e2-b390-d748deb76dd6",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        1216,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst msg = String((e.execution && e.execution.error && e.execution.error.message) || '');\nconst cat = /CONFIG_ENV_DENIED|access to env vars denied|CONFIG:/i.test(msg) ? ['Configuration Error', 'راجع إعدادات الخدمة'] :\n  /OFFER_DELIVERY_FAILED|CV_UPLOAD_FAILED|INTERVIEW_SAVE_FAILED/i.test(msg) ? ['External Operation Failed', 'راجع التنفيذ والحالة قبل إعادة المحاولة'] :\n  /INVALID_INPUT/.test(msg) ? ['Invalid Input', 'إيقاف وإرجاع رسالة واضحة'] :\n  /FORBIDDEN|Unauthorized|401|403/i.test(msg) ? ['Unauthorized', 'رفض وتسجيل'] :\n  /timeout|ETIMEDOUT/i.test(msg) ? ['Workflow Timeout', 'تسجيل وإخطار'] :\n  /DUPLICATE/.test(msg) ? ['Duplicate Event', 'تجاهل'] :\n  /smtp|mail/i.test(msg) ? ['Email Error', 'إعادة الإرسال'] :\n  /calendar|google/i.test(msg) ? ['Calendar Error', 'إعادة الجدولة أو إخطار المسؤول'] :\n  /anthropic|AI|JSON/i.test(msg) ? ['AI Parsing Error', 'إعادة المحاولة أو مراجعة يدوية'] :\n  /postgres|database|ECONN/i.test(msg) ? ['Database Error', 'Retry محدود'] : ['Unclassified', 'مراجعة يدوية'];\nconst safe = s => String(s || '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));\nconst html = `<div dir=\"rtl\"><h3>فشل Workflow: ${safe(e.workflow && e.workflow.name)}</h3><p>النوع: <b>${cat[0]}</b> - الإجراء المقترح: ${cat[1]}</p>\n<p>العقدة: ${safe(e.execution && e.execution.lastNodeExecuted)}<br>التنفيذ: ${safe(e.execution && e.execution.id)}<br>الرسالة: ${safe(cat[0])} (راجع التنفيذ في n8n)</p>\n<p><a href=\"${safe(e.execution && e.execution.url)}\">فتح التنفيذ</a></p></div>`;\nreturn [{ json: { subject: `[SmartHire] ${cat[0]} - ${(e.workflow && e.workflow.name) || ''}`, html } }];"
+      },
+      "id": "932c948c-e7b5-4df4-b095-62e1ae072f6d",
+      "name": "Classify",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ \"smart.hire.ai.test@gmail.com\" }}",
+        "toEmail": "={{ \"smart.hire.ai.test@gmail.com\" || (\"smart.hire.ai.test@gmail.com\") }}",
+        "subject": "={{ $json.subject }}",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "004ab4c1-4974-44f4-af03-ccfe75b43c9f",
+      "name": "Email Admin",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1808,
+        864
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "webhookId": "e0a294a9-7423-4ce4-909c-5ba789b5e68d",
+      "credentials": {
+        "smtp": {
+          "id": "2P9zLGxsdZY4uSfy",
+          "name": "SmartHire Gmail SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Classify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify": {
+      "main": [
+        [
+          {
+            "node": "Email Admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": [],
+  "shared": [
+    {
+      "role": "workflow:owner",
+      "workflowId": "BeQNft77lg4s782u",
+      "projectId": "CyNLgiNS6CVrpo9s",
+      "project": {
+        "id": "CyNLgiNS6CVrpo9s",
+        "name": "abdelrhman mohammed <abdelrhmanmohammed263@gmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "27e4b5e8-aa95-46e6-9e70-f84dd3962f84",
+        "createdAt": "2026-09-22T17:58:37.844Z",
+        "updatedAt": "2026-11-03T18:02:35.132Z"
+      },
+      "createdAt": "2026-12-01T11:39:38.075Z",
+      "updatedAt": "2026-12-01T11:39:38.075Z"
+    }
+  ],
+  "activeVersion": {
+    "versionId": "ced19f31-70d8-471e-ab7f-65a2833a00e2",
+    "workflowId": "BeQNft77lg4s782u",
+    "nodes": [
+      {
+        "parameters": {
+          "content": "عيّنه كـ Error Workflow في إعدادات كل Workflow. يصنّف الخطأ ويُبلغ المسؤول (ADMIN_EMAIL). لا يحتوي بيانات مرشحين.\n\nV3.1 staging: requires 06_workflow_compatibility.sql, test credentials, private buckets where applicable. Import inactive. No live candidate data.",
+          "height": 340,
+          "width": 520
+        },
+        "id": "73c52013-2d2c-4f66-8bba-febf26ae5e83",
+        "name": "README",
+        "type": "n8n-nodes-base.stickyNote",
+        "typeVersion": 1,
+        "position": [
+          912,
+          480
+        ]
+      },
+      {
+        "parameters": {},
+        "id": "178cfff4-6a20-42e2-b390-d748deb76dd6",
+        "name": "Error Trigger",
+        "type": "n8n-nodes-base.errorTrigger",
+        "typeVersion": 1,
+        "position": [
+          1216,
+          864
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "const e = $input.first().json;\nconst msg = String((e.execution && e.execution.error && e.execution.error.message) || '');\nconst cat = /CONFIG_ENV_DENIED|access to env vars denied|CONFIG:/i.test(msg) ? ['Configuration Error', 'راجع إعدادات الخدمة'] :\n  /OFFER_DELIVERY_FAILED|CV_UPLOAD_FAILED|INTERVIEW_SAVE_FAILED/i.test(msg) ? ['External Operation Failed', 'راجع التنفيذ والحالة قبل إعادة المحاولة'] :\n  /INVALID_INPUT/.test(msg) ? ['Invalid Input', 'إيقاف وإرجاع رسالة واضحة'] :\n  /FORBIDDEN|Unauthorized|401|403/i.test(msg) ? ['Unauthorized', 'رفض وتسجيل'] :\n  /timeout|ETIMEDOUT/i.test(msg) ? ['Workflow Timeout', 'تسجيل وإخطار'] :\n  /DUPLICATE/.test(msg) ? ['Duplicate Event', 'تجاهل'] :\n  /smtp|mail/i.test(msg) ? ['Email Error', 'إعادة الإرسال'] :\n  /calendar|google/i.test(msg) ? ['Calendar Error', 'إعادة الجدولة أو إخطار المسؤول'] :\n  /anthropic|AI|JSON/i.test(msg) ? ['AI Parsing Error', 'إعادة المحاولة أو مراجعة يدوية'] :\n  /postgres|database|ECONN/i.test(msg) ? ['Database Error', 'Retry محدود'] : ['Unclassified', 'مراجعة يدوية'];\nconst safe = s => String(s || '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));\nconst html = `<div dir=\"rtl\"><h3>فشل Workflow: ${safe(e.workflow && e.workflow.name)}</h3><p>النوع: <b>${cat[0]}</b> - الإجراء المقترح: ${cat[1]}</p>\n<p>العقدة: ${safe(e.execution && e.execution.lastNodeExecuted)}<br>التنفيذ: ${safe(e.execution && e.execution.id)}<br>الرسالة: ${safe(cat[0])} (راجع التنفيذ في n8n)</p>\n<p><a href=\"${safe(e.execution && e.execution.url)}\">فتح التنفيذ</a></p></div>`;\nreturn [{ json: { subject: `[SmartHire] ${cat[0]} - ${(e.workflow && e.workflow.name) || ''}`, html } }];"
+        },
+        "id": "932c948c-e7b5-4df4-b095-62e1ae072f6d",
+        "name": "Classify",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1520,
+          864
+        ]
+      },
+      {
+        "parameters": {
+          "fromEmail": "={{ \"smart.hire.ai.test@gmail.com\" }}",
+          "toEmail": "={{ \"smart.hire.ai.test@gmail.com\" || (\"smart.hire.ai.test@gmail.com\") }}",
+          "subject": "={{ $json.subject }}",
+          "html": "={{ $json.html }}",
+          "options": {}
+        },
+        "id": "004ab4c1-4974-44f4-af03-ccfe75b43c9f",
+        "name": "Email Admin",
+        "type": "n8n-nodes-base.emailSend",
+        "typeVersion": 2.1,
+        "position": [
+          1808,
+          864
+        ],
+        "retryOnFail": true,
+        "maxTries": 3,
+        "webhookId": "e0a294a9-7423-4ce4-909c-5ba789b5e68d",
+        "credentials": {
+          "smtp": {
+            "id": "2P9zLGxsdZY4uSfy",
+            "name": "SmartHire Gmail SMTP"
+          }
+        }
+      }
+    ],
+    "connections": {
+      "Error Trigger": {
+        "main": [
+          [
+            {
+              "node": "Classify",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Classify": {
+        "main": [
+          [
+            {
+              "node": "Email Admin",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "nodeGroups": [],
+    "authors": "abdelrhman mohammed",
+    "name": "Version ced19f31",
+    "description": "",
+    "autosaved": true,
+    "createdAt": "2026-12-07T00:49:55.441Z",
+    "updatedAt": "2026-12-07T00:50:02.000Z",
+    "workflowPublishHistory": [
+      {
+        "id": 31,
+        "workflowId": "BeQNft77lg4s782u",
+        "versionId": "ced19f31-70d8-471e-ab7f-65a2833a00e2",
+        "event": "activated",
+        "userId": "27e4b5e8-aa95-46e6-9e70-f84dd3962f84",
+        "createdAt": "2026-12-07T00:50:02.739Z"
+      }
+    ]
+  }
+}
