@@ -2,7 +2,11 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { requirePageSession } from "@/lib/auth/session";
-import { isRecruitingStaff, APPROVER_ROLES } from "@/lib/auth/permissions";
+import {
+  isRecruitingStaff,
+  isHrOrAdmin,
+  APPROVER_ROLES,
+} from "@/lib/auth/permissions";
 import { getCompanyMembers, getDepartments } from "@/lib/db/queries";
 import { PageHeader } from "@/components/ui/Primitives";
 import { CreateRequisitionForm } from "@/app/(workspace)/jobs/new/CreateRequisitionForm";
@@ -41,6 +45,8 @@ export default async function NewRequisitionPage() {
       <CreateRequisitionForm
         departments={departments}
         eligibleApprovers={eligibleApprovers}
+        teamMembers={members}
+        canManageDepartments={isHrOrAdmin(session.activeCompany.role)}
       />
     </div>
   );

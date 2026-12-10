@@ -1,4 +1,6 @@
 import { Building2, Info, Users, Layers } from "lucide-react";
+import { AddMemberForm } from "./AddMemberForm";
+import { SetPasswordControl } from "./SetPasswordControl";
 import { requirePageSession } from "@/lib/auth/session";
 import {
   getCompanyMembers,
@@ -28,10 +30,10 @@ export default async function SettingsPage() {
       <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-xs text-sky-900 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200">
         <Info className="mt-0.5 h-4 w-4 shrink-0" />
         <p>
-          <strong>Read-only view:</strong> No approved n8n mutation webhook exists
-          for adding or editing company members or departments. Per project
-          architecture rules, direct database writes from the frontend are
-          disabled to preserve RLS and workflow authority.
+          <strong>Departments are read-only:</strong> no approved n8n mutation
+          webhook exists for adding or editing departments. Team members can be
+          added by a Company Admin below; every other company setting stays
+          read-only so RLS and workflow authority are preserved.
         </p>
       </div>
 
@@ -90,6 +92,7 @@ export default async function SettingsPage() {
                 <th className="px-5 py-2.5 font-semibold">Member</th>
                 <th className="px-4 py-2.5 font-semibold">Role</th>
                 <th className="px-4 py-2.5 font-semibold">Joined</th>
+                <th className="px-4 py-2.5 font-semibold">Password</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-navy-800">
@@ -99,7 +102,7 @@ export default async function SettingsPage() {
                     <p className="font-semibold">
                       {m.full_name || m.user_id.slice(0, 8)}
                     </p>
-                    <p className="font-mono text-[10px] text-slate-400">
+                    <p className="break-all font-mono text-[10px] text-slate-400">
                       {m.user_id}
                     </p>
                   </td>
@@ -108,6 +111,17 @@ export default async function SettingsPage() {
                   </td>
                   <td className="px-4 py-2.5 text-slate-500">
                     {formatDate(m.created_at)}
+                  </td>
+                  <td className="px-4 py-2.5 align-top">
+                    {session.activeCompany.role === "company_admin" ? (
+                      <SetPasswordControl
+                        userId={m.user_id}
+                        memberName={m.full_name || m.user_id.slice(0, 8)}
+                        isSelf={m.user_id === session.user.id}
+                      />
+                    ) : (
+                      <span className="text-[11px] text-slate-400">Admin only</span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -148,6 +162,10 @@ export default async function SettingsPage() {
           </table>
         </section>
       </div>
+
+      {session.activeCompany.role === "company_admin" ? (
+        <AddMemberForm companyName={session.activeCompany.name} />
+      ) : null}
     </div>
   );
 }

@@ -173,6 +173,27 @@ export async function adminCreateAuthUser(input: {
   return parsed as AdminAuthUser;
 }
 
+/** Update an existing Auth user's password via the service-role Admin API. */
+export async function adminUpdateAuthUserPassword(
+  userId: string,
+  password: string
+): Promise<void> {
+  const res = await adminFetch(`/auth/v1/admin/users/${userId}`, {
+    method: "PUT",
+    body: JSON.stringify({ password }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    const parsed = text ? safeJson(text) : null;
+    const code = extractErrorCode(parsed, `AUTH_PASSWORD_${res.status}`);
+    throw new SupabaseAdminError(
+      res.status === 401 || res.status === 403 ? 503 : res.status,
+      code,
+      `Server auth password update failed (HTTP ${res.status}).`
+    );
+  }
+}
+
 export async function adminInsert<T = unknown>(
   table: string,
   row: Record<string, unknown>,

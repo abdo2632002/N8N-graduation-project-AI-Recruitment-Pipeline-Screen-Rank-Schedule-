@@ -44,10 +44,14 @@ export function ReadyToHireClient({
         application_id: applicationId,
       });
       setResult(res);
+      const missing = (res.body as { missing?: string[] } | null)?.missing;
       pushToast({
         tone: res.outcome === "failed" ? "error" : "info",
-        title: "Readiness check triggered (WF-11)",
-        description: res.warning || "Refresh to see if application moved to ready_to_hire.",
+        title: missing?.length ? "Not ready yet: documents missing" : "Readiness check triggered (WF-11)",
+        description:
+          missing && missing.length > 0
+            ? `Upload ${missing.join(", ")} under Background checks, then run the check again.`
+            : res.warning || "Refresh to see if application moved to ready_to_hire.",
       });
     } finally {
       setBusy(false);
