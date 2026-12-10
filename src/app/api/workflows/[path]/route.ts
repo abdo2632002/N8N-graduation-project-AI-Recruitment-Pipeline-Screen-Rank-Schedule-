@@ -11,6 +11,14 @@ import {
   verifyRecordOwnership,
 } from "@/lib/db/queries";
 import {
+  closeRequisitionPreflight,
+  confirmHirePreflight,
+  feedbackPreflight,
+  offerCreatePreflight,
+  readiness,
+  type PreflightFailure,
+} from "@/lib/db/preflight";
+import {
   applicationIdSchema,
   candidateDecisionSchema,
   closeRequisitionSchema,
@@ -32,6 +40,28 @@ import {
   uploadVerificationDocSchema,
   validateVerificationBuffer,
 } from "@/lib/validators/workflows";
+
+function preflightResponse(failure: PreflightFailure) {
+  return NextResponse.json(
+    {
+      ok: false,
+      error: failure.error,
+      message: failure.message,
+      ...(failure.missing ? { missing: failure.missing } : {}),
+      ...(failure.details ? { details: failure.details } : {}),
+    },
+    { status: failure.status, headers: { "Cache-Control": "no-store" } }
+  );
+}
+
+/** Absolute app URL for links the workflows build (offer accept links). */
+function resolveAppBaseUrl(request: NextRequest): string {
+  const configured = (process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  const usable =
+    /^https?:\/\//i.test(configured) && !/localhost|127\.0\.0\.1/i.test(configured);
+  if (usable) return configured;
+  return new URL(request.url).origin.replace(/\/+$/, "");
+}
 
 export async function POST(
   request: NextRequest,
@@ -322,6 +352,14 @@ export async function POST(
             { status: 404 }
           );
         }
+        if (wfPath === "wf-11-check") {
+          const ready = await readiness(companyId, p.data.application_id);
+          if (!ready.ok) return preflightResponse(ready);
+        }
+        if (wfPath === "wf-11-confirm") {
+          const ready = await confirmHirePreflight(companyId, p.data.application_id);
+          if (!ready.ok) return preflightResponse(ready);
+        }
         validatedPayload = { ...p.data, company_id: companyId };
         break;
       }
@@ -385,6 +423,8 @@ export async function POST(
             { status: 404 }
           );
         }
+        const feedbackReady = await feedbackPreflight(companyId, p.data.interview_id);
+        if (!feedbackReady.ok) return preflightResponse(feedbackReady);
         validatedPayload = { ...p.data, company_id: companyId };
         break;
       }
@@ -421,6 +461,13 @@ export async function POST(
             { status: 404 }
           );
         }
+        const offerReady = await offerCreatePreflight(
+          companyId,
+          p.data.application_id,
+          p.data.currency,
+          Number(p.data.salary)
+        );
+        if (!offerReady.ok) return preflightResponse(offerReady);
         validatedPayload = { ...p.data, company_id: companyId };
         break;
       }
@@ -439,7 +486,14 @@ export async function POST(
             { status: 404 }
           );
         }
-        validatedPayload = { ...p.data, company_id: companyId };
+        // WF-09 refuses the request without these two: it builds the candidate's
+        // accept link from app_base_url and sends the mail from sender_email.
+        validatedPayload = {
+          ...p.data,
+          company_id: companyId,
+          app_base_url: resolveAppBaseUrl(request),
+          sender_email: (process.env.OFFER_SENDER_EMAIL || "").trim() || "offers@smarthire.local",
+        };
         break;
       }
 
@@ -503,6 +557,8 @@ export async function POST(
             { status: 404 }
           );
         }
+        const closable = await closeRequisitionPreflight(companyId, p.data.requisition_id);
+        if (!closable.ok) return preflightResponse(closable);
         validatedPayload = { ...p.data, company_id: companyId };
         break;
       }
