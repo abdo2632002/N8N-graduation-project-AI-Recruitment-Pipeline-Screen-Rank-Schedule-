@@ -3,24 +3,9 @@
 import React, { Suspense, useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Building2, Users, Mail, Shield, UserPlus, X, ChevronRight, Lock, Loader2 } from "lucide-react";
+import { Building2, Shield, X, ChevronRight, Loader2 } from "lucide-react";
 import { PublicHeader } from "@/components/layout/PublicHeader";
 import { useApp } from "@/components/providers/AppProviders";
-
-interface TeamMember {
-  id: string;
-  fullName: string;
-  email: string;
-  role: string;
-}
-
-const ROLE_OPTIONS = [
-  { value: "hr_manager", label: { en: "HR Manager", ar: "مدير الموارد البشرية" } },
-  { value: "recruiter", label: { en: "Recruiter", ar: "مسؤول توظيف" } },
-  { value: "company_admin", label: { en: "Company Admin", ar: "مدير الشركة" } },
-] as const;
-
-type RoleValue = (typeof ROLE_OPTIONS)[number]["value"];
 
 function CompanyFormContent() {
   const router = useRouter();
@@ -30,30 +15,33 @@ function CompanyFormContent() {
   
   const isPostLogin = searchParams.get("post_login") === "true";
 
+  const [adminFullName, setAdminFullName] = useState("");
+  const [adminEmail, setAdminEmail] = useState("");
+  const [adminPassword, setAdminPassword] = useState("");
   const [companyName, setCompanyName] = useState("");
   const [employeeCount, setEmployeeCount] = useState("");
-  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [step, setStep] = useState<"form" | "success" | "auth_required">("form");
+  const [step, setStep] = useState<"form" | "success">("form");
   const [newCompanyId, setNewCompanyId] = useState<string | null>(null);
   const [showSignInPrompt, setShowSignInPrompt] = useState(false);
+  const [signedIn, setSignedIn] = useState(true);
   const [requestId] = useState<string>(() =>
     typeof crypto !== "undefined" && "randomUUID" in crypto
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(16).slice(2)}`
   );
 
-  // Check authentication on mount
+  // Know whether a session exists, so the admin account fields can be required
+  // for a visitor who is not signed in. This never gates the page: /company/new
+  // must work for a completely signed-out visitor.
   useEffect(() => {
     const checkAuth = async () => {
       try {
         const res = await fetch("/api/auth/me");
-        if (!res.ok) {
-          setStep("auth_required");
-        }
+        setSignedIn(res.ok);
       } catch {
-        setStep("auth_required");
+        setSignedIn(false);
       }
     };
     checkAuth();
@@ -63,27 +51,6 @@ function CompanyFormContent() {
       setTimeout(() => setShowSignInPrompt(false), 5000);
     }
   }, [isPostLogin]);
-
-  function addTeamMember() {
-    setTeamMembers((prev) => [
-      ...prev,
-      { id: crypto.randomUUID(), fullName: "", email: "", role: "recruiter" },
-    ]);
-  }
-
-  function removeTeamMember(id: string) {
-    setTeamMembers((prev) => prev.filter((m) => m.id !== id));
-  }
-
-  function updateTeamMember(id: string, field: keyof TeamMember, value: string) {
-    setTeamMembers((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, [field]: value } : m))
-    );
-  }
-
-  function handleSignIn() {
-    router.push(`/login?redirect=${encodeURIComponent("/company/new")}`);
-  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -98,25 +65,20 @@ function CompanyFormContent() {
           name: companyName.trim(),
           employeeCount: employeeCount ? parseInt(employeeCount, 10) : null,
           requestId,
-          teamMembers: teamMembers
-            .filter(
-              (m) => m.fullName.trim() || m.email.trim()
-            )
-            .map((m) => ({
-              fullName: m.fullName.trim(),
-              email: m.email.trim().toLowerCase() || null,
-              role: m.role as RoleValue,
-            })),
+          admin:
+            adminEmail.trim() && adminPassword
+              ? {
+                  fullName: adminFullName.trim() || adminEmail.trim(),
+                  email: adminEmail.trim(),
+                  password: adminPassword,
+                }
+              : undefined,
         }),
       });
 
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok || !data.ok) {
-        if (res.status === 401) {
-          setStep("auth_required");
-          return;
-        }
         setError(data.message || "Failed to create company");
         return;
       }
@@ -150,52 +112,6 @@ function CompanyFormContent() {
       router.push("/dashboard");
       router.refresh();
     }
-  }
-
-  // Auth Required State
-  if (step === "auth_required") {
-    return (
-      <div dir={dir} lang={locale}>
-        <div className="min-h-screen bg-slate-50 dark:bg-navy-950">
-          <PublicHeader />
-          <div className="mx-auto max-w-md px-4 py-12 sm:px-6 lg:px-8">
-            <Link
-              href="/"
-              className="mb-6 inline-flex items-center gap-1.5 text-sm font-medium text-teal-600 hover:underline"
-            >
-              <ChevronRight className={`h-4 w-4 ${dir === "rtl" ? "rotate-180" : ""}`} />
-              {locale === "ar" ? "العودة للرئيسية" : "Back to Home"}
-            </Link>
-
-            <div className="card-surface p-8 text-center">
-              <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-900/40">
-                <Lock className="h-8 w-8 text-amber-600 dark:text-amber-400" />
-              </div>
-              <h2 className="text-2xl font-bold text-navy-900 dark:text-white">
-                {locale === "ar" ? "يتطلب تسجيل الدخول" : "Sign In Required"}
-              </h2>
-              <p className="mt-2 text-slate-600 dark:text-slate-400">
-                {locale === "ar"
-                  ? "يجب تسجيل الدخول لإنشاء شركة جديدة. سيتم إعادتك إلى هذه الصفحة بعد تسجيل الدخول."
-                  : "You must sign in to create a new company. You'll be redirected back here after signing in."}
-              </p>
-              <div className="mt-6 flex items-center justify-center gap-3">
-                <button
-                  onClick={handleSignIn}
-                  className="btn-primary px-6 py-2.5"
-                >
-                  <Lock className="h-4 w-4 mr-2" />
-                  {locale === "ar" ? "تسجيل الدخول" : "Sign In"}
-                </button>
-                <Link href="/" className="btn-secondary px-6 py-2.5">
-                  {locale === "ar" ? "العودة للرئيسية" : "Back to Home"}
-                </Link>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
   }
 
   return (
@@ -236,8 +152,8 @@ function CompanyFormContent() {
                   </h1>
                   <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
                     {locale === "ar"
-                      ? "أدخل معلومات الشركة الأساسية وأضف أعضاء الفريق الاختياريين. سيتم تعيينك كمدير للشركة تلقائياً."
-                      : "Enter basic company information and optionally add team members. You will be assigned as Company Admin automatically."}
+                      ? "أدخل معلومات الشركة الأساسية. سيتم تعيينك كمدير للشركة تلقائياً."
+                      : "Enter basic company information. You will be assigned as Company Admin automatically."}
                   </p>
                 </div>
 
@@ -250,6 +166,78 @@ function CompanyFormContent() {
                     <span>{error}</span>
                   </div>
                 )}
+
+                {/* Admin Account Section */}
+                <fieldset className="mb-6 space-y-4 rounded-xl border border-slate-200 p-4 dark:border-navy-800">
+                  <legend className="flex items-center gap-2 px-1 text-base font-semibold text-navy-900 dark:text-white">
+                    <Shield className="h-5 w-5 text-teal-600" />
+                    {locale === "ar" ? "حساب مدير الشركة" : "Your Admin Account"}
+                  </legend>
+                  <p className="text-xs text-slate-500">
+                    {locale === "ar"
+                      ? "إذا لم تكن مسجلاً الدخول، أدخل بريدك وكلمة المرور وسننشئ حسابك ونسجّل دخولك مباشرة. إذا كنت مسجلاً الدخول بالفعل فاتركها فارغة."
+                      : "If you are not signed in, enter your email and a password: we create your account, make you Company Admin, and sign you in. If you are already signed in, leave these empty."}
+                  </p>
+                  <div>
+                    <label
+                      htmlFor="adminFullName"
+                      className="mb-1.5 block text-sm font-medium text-navy-800 dark:text-slate-200"
+                    >
+                      {locale === "ar" ? "اسمك الكامل" : "Your Full Name"}
+                    </label>
+                    <input
+                      id="adminFullName"
+                      type="text"
+                      maxLength={100}
+                      value={adminFullName}
+                      onChange={(e) => setAdminFullName(e.target.value)}
+                      placeholder={locale === "ar" ? "مثال: محمد أحمد" : "e.g., Mona Adel"}
+                      className="input-base"
+                      autoComplete="name"
+                    />
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="adminEmail"
+                        className="mb-1.5 block text-sm font-medium text-navy-800 dark:text-slate-200"
+                      >
+                        {locale === "ar" ? "بريدك الإلكتروني" : "Your Email"}
+                      </label>
+                      <input
+                        id="adminEmail"
+                        type="email"
+                        maxLength={254}
+                        required={!signedIn}
+                        value={adminEmail}
+                        onChange={(e) => setAdminEmail(e.target.value)}
+                        placeholder="you@company.test"
+                        className="input-base"
+                        autoComplete="email"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="adminPassword"
+                        className="mb-1.5 block text-sm font-medium text-navy-800 dark:text-slate-200"
+                      >
+                        {locale === "ar" ? "كلمة المرور (٨ أحرف على الأقل)" : "Password (min 8 chars)"}
+                      </label>
+                      <input
+                        id="adminPassword"
+                        type="password"
+                        minLength={8}
+                        maxLength={72}
+                        required={!signedIn}
+                        value={adminPassword}
+                        onChange={(e) => setAdminPassword(e.target.value)}
+                        placeholder={locale === "ar" ? "كلمة مرور للدخول لاحقاً" : "Password you will use to sign in"}
+                        className="input-base"
+                        autoComplete="new-password"
+                      />
+                    </div>
+                  </div>
+                </fieldset>
 
                 {/* Company Info Section */}
                 <fieldset className="space-y-4">
@@ -301,149 +289,6 @@ function CompanyFormContent() {
                         : "Optional. Helps us tailor the experience for your company size."}
                     </p>
                   </div>
-                </fieldset>
-
-                {/* Team Members Section */}
-                <fieldset className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <legend className="flex items-center gap-2 text-base font-semibold text-navy-900 dark:text-white">
-                      <Users className="h-5 w-5 text-teal-600" />
-                      {locale === "ar" ? "أعضاء الفريق (اختياري)" : "Team Members (Optional)"}
-                    </legend>
-                    {teamMembers.length < 5 && (
-                      <button
-                        type="button"
-                        onClick={addTeamMember}
-                        className="btn-secondary text-xs"
-                      >
-                        <UserPlus className="h-3.5 w-3.5" />
-                        {locale === "ar" ? "إضافة عضو" : "Add Member"}
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-500">
-                    {locale === "ar"
-                      ? "يمكنك إضافة ما يصل إلى 5 أعضاء فريق. ستحفظ كدعوات معلقة في بيئة التجربة دون إرسال رسائل بريد إلكتروني."
-                      : "Add up to 5 team members. In staging, these are saved as pending invitations without sending emails."}
-                  </p>
-
-                  {teamMembers.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-6 text-center dark:border-navy-700 dark:bg-navy-800">
-                      <Users className="mx-auto mb-2 h-8 w-8 text-slate-400" />
-                      <p className="text-sm text-slate-600 dark:text-slate-400">
-                        {locale === "ar"
-                          ? "لا يوجد أعضاء فريق مضافين بعد"
-                          : "No team members added yet"}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={addTeamMember}
-                        className="mt-2 btn-secondary text-xs"
-                      >
-                        <UserPlus className="h-3.5 w-3.5" />
-                        {locale === "ar" ? "إضافة أول عضو" : "Add First Member"}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-4">
-                      {teamMembers.map((member, index) => (
-                        <div
-                          key={member.id}
-                          className="rounded-lg border border-slate-200 bg-white p-4 dark:border-navy-700 dark:bg-navy-800"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="text-sm font-medium text-navy-900 dark:text-white">
-                              {locale === "ar" ? "عضو الفريق" : "Team Member"} #{index + 1}
-                            </span>
-                            {teamMembers.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => removeTeamMember(member.id)}
-                                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-rose-500 dark:hover:bg-navy-700"
-                                aria-label={locale === "ar" ? "إزالة العضو" : "Remove member"}
-                              >
-                                <X className="h-4 w-4" />
-                              </button>
-                            )}
-                          </div>
-                          <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                            <div>
-                              <label
-                                htmlFor={`fullName-${member.id}`}
-                                className="mb-1.5 block text-xs font-medium text-navy-800 dark:text-slate-200"
-                              >
-                                {locale === "ar" ? "الاسم الكامل *" : "Full Name *"}
-                              </label>
-                              <input
-                                id={`fullName-${member.id}`}
-                                type="text"
-                                required
-                                maxLength={100}
-                                value={member.fullName}
-                                onChange={(e) => updateTeamMember(member.id, "fullName", e.target.value)}
-                                placeholder={locale === "ar" ? "أحمد محمد" : "Ahmed Mohamed"}
-                                className="input-base"
-                              />
-                            </div>
-                            <div>
-                              <label
-                                htmlFor={`email-${member.id}`}
-                                className="mb-1.5 block text-xs font-medium text-navy-800 dark:text-slate-200"
-                              >
-                                {locale === "ar" ? "البريد الإلكتروني" : "Email"}
-                              </label>
-                              <div className="relative">
-                                <Mail className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
-                                <input
-                                  id={`email-${member.id}`}
-                                  type="email"
-                                  maxLength={254}
-                                  value={member.email}
-                                  onChange={(e) => updateTeamMember(member.id, "email", e.target.value)}
-                                  placeholder={locale === "ar" ? "ahmed@company.com" : "ahmed@company.com"}
-                                  className="input-base ps-9"
-                                />
-                              </div>
-                              <p className="mt-1 text-[10px] text-slate-500">
-                                {locale === "ar"
-                                  ? "اختياري. في التجربة، البريد الوهمي محفوظ كدعوة معلقة."
-                                  : "Optional. In staging, fictional emails are saved as pending invitations."}
-                              </p>
-                            </div>
-                            <div>
-                              <label
-                                htmlFor={`role-${member.id}`}
-                                className="mb-1.5 block text-xs font-medium text-navy-800 dark:text-slate-200"
-                              >
-                                {locale === "ar" ? "الدور *" : "Role *"}
-                              </label>
-                              <select
-                                id={`role-${member.id}`}
-                                required
-                                value={member.role}
-                                onChange={(e) => updateTeamMember(member.id, "role", e.target.value)}
-                                className="input-base"
-                              >
-                                {ROLE_OPTIONS.map((r) => (
-                                  <option key={r.value} value={r.value}>
-                                    {r.label[locale]}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {teamMembers.length >= 5 && (
-                    <p className="text-xs text-slate-500 text-center">
-                      {locale === "ar"
-                        ? "تم الوصول للحد الأقصى (5 أعضاء)"
-                        : "Maximum limit reached (5 members)"}
-                    </p>
-                  )}
                 </fieldset>
 
                 {/* Submit Button */}
