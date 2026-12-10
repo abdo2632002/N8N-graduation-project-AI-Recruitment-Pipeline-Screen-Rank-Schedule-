@@ -1,0 +1,701 @@
+From c1ad4e85e35c3de91475a934235a92902a47a139 Mon Sep 17 00:00:00 2001
+From: QA <qa@example.test>
+Date: Thu, 10 Dec 2026 06:59:31 +0200
+Subject: [PATCH] feat: let a Company Admin add team members and create a
+ company while signed out
+
+- POST /api/company/members: Company Admin only, creates the auth user (email_confirm),
+  inserts the operational.company_members row for the caller's active company and the
+  profile display name; reuses an existing auth user, 409 when already a member.
+- /settings: Add a Team Member form (name, email, password, role) for Company Admins.
+- POST /api/company/create: accepts admin {fullName,email,password} when there is no
+  session, creates the auth user, signs them in, then creates the company as owner;
+  409 EMAIL_EXISTS instead of adopting an existing account.
+- /company/new: Your Admin Account section for signed-out onboarding.
+No workflow JSON, gateway or n8n config touched.
+---
+ .../(workspace)/settings/AddMemberForm.tsx    | 180 +++++++++++++++
+ src/app/(workspace)/settings/page.tsx         |  13 +-
+ src/app/api/company/create/route.ts           |  89 +++++++-
+ src/app/api/company/members/route.ts          | 205 ++++++++++++++++++
+ src/app/company/new/page.tsx                  |  81 +++++++
+ 5 files changed, 560 insertions(+), 8 deletions(-)
+ create mode 100644 src/app/(workspace)/settings/AddMemberForm.tsx
+ create mode 100644 src/app/api/company/members/route.ts
+
+diff --git a/src/app/(workspace)/settings/AddMemberForm.tsx b/src/app/(workspace)/settings/AddMemberForm.tsx
+new file mode 100644
+index 0000000..44bad63
+--- /dev/null
++++ b/src/app/(workspace)/settings/AddMemberForm.tsx
+@@ -0,0 +1,180 @@
++"use client";
++
++import React, { useState } from "react";
++import { useRouter } from "next/navigation";
++import { UserPlus } from "lucide-react";
++import { useApp } from "@/components/providers/AppProviders";
++
++const ROLE_OPTIONS = [
++  { value: "hr_manager", label: "HR Manager" },
++  { value: "recruiter", label: "Recruiter" },
++  { value: "hiring_manager", label: "Hiring Manager" },
++  { value: "interviewer", label: "Interviewer" },
++  { value: "company_admin", label: "Company Admin" },
++] as const;
++
++export function AddMemberForm({ companyName }: { companyName: string }) {
++  const router = useRouter();
++  const { pushToast } = useApp();
++  const [fullName, setFullName] = useState("");
++  const [email, setEmail] = useState("");
++  const [password, setPassword] = useState("");
++  const [role, setRole] = useState<string>("hr_manager");
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++  const [success, setSuccess] = useState<string | null>(null);
++
++  async function handleSubmit(e: React.FormEvent) {
++    e.preventDefault();
++    setBusy(true);
++    setError(null);
++    setSuccess(null);
++    try {
++      const res = await fetch("/api/company/members", {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({
++          fullName: fullName.trim(),
++          email: email.trim(),
++          password,
++          role,
++        }),
++      });
++      const body = (await res.json().catch(() => null)) as
++        | { ok?: boolean; message?: string; error?: string }
++        | null;
++
++      if (res.ok && body?.ok) {
++        const msg = body.message || `${email} was added to ${companyName}.`;
++        setSuccess(msg);
++        pushToast({
++          tone: "success",
++          title: "Team member added",
++          description: msg,
++        });
++        setFullName("");
++        setEmail("");
++        setPassword("");
++        router.refresh();
++      } else {
++        const msg =
++          body?.message ||
++          `Could not add the member (HTTP ${res.status}).`;
++        setError(msg);
++        pushToast({ tone: "error", title: "Member not added", description: msg });
++      }
++    } catch {
++      const msg = "Network error while adding the member.";
++      setError(msg);
++      pushToast({ tone: "error", title: "Member not added", description: msg });
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  return (
++    <section className="card-surface p-6">
++      <h2 className="flex items-center gap-2 text-sm font-bold text-navy-900 dark:text-white">
++        <UserPlus className="h-4 w-4 text-teal-600" />
++        Add a Team Member
++      </h2>
++      <p className="mt-1 text-xs text-slate-500">
++        Creates the account and the membership for {companyName}. The member can
++        sign in immediately with the password you set here.
++      </p>
++
++      <form onSubmit={handleSubmit} className="mt-4 space-y-4">
++        <div className="grid gap-4 sm:grid-cols-2">
++          <div>
++            <label htmlFor="member_full_name" className="mb-1 block text-sm font-medium">
++              Full Name *
++            </label>
++            <input
++              id="member_full_name"
++              type="text"
++              required
++              maxLength={100}
++              value={fullName}
++              onChange={(e) => setFullName(e.target.value)}
++              placeholder="e.g., Mona Adel"
++              className="input-base"
++            />
++          </div>
++          <div>
++            <label htmlFor="member_email" className="mb-1 block text-sm font-medium">
++              Work Email *
++            </label>
++            <input
++              id="member_email"
++              type="email"
++              required
++              maxLength={254}
++              value={email}
++              onChange={(e) => setEmail(e.target.value)}
++              placeholder="name@company.test"
++              className="input-base"
++            />
++          </div>
++        </div>
++
++        <div className="grid gap-4 sm:grid-cols-2">
++          <div>
++            <label htmlFor="member_password" className="mb-1 block text-sm font-medium">
++              Initial Password * (min 8 characters)
++            </label>
++            <input
++              id="member_password"
++              type="password"
++              required
++              minLength={8}
++              maxLength={72}
++              value={password}
++              onChange={(e) => setPassword(e.target.value)}
++              placeholder="Set a password to share with them privately"
++              className="input-base"
++            />
++          </div>
++          <div>
++            <label htmlFor="member_role" className="mb-1 block text-sm font-medium">
++              Role *
++            </label>
++            <select
++              id="member_role"
++              required
++              value={role}
++              onChange={(e) => setRole(e.target.value)}
++              className="input-base"
++            >
++              {ROLE_OPTIONS.map((r) => (
++                <option key={r.value} value={r.value}>
++                  {r.label}
++                </option>
++              ))}
++            </select>
++          </div>
++        </div>
++
++        {error && (
++          <p
++            role="alert"
++            className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
++          >
++            {error}
++          </p>
++        )}
++        {success && (
++          <p
++            role="status"
++            className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200"
++          >
++            {success}
++          </p>
++        )}
++
++        <button type="submit" disabled={busy} className="btn-primary disabled:opacity-60">
++          {busy ? "Adding…" : "Add Member"}
++        </button>
++      </form>
++    </section>
++  );
++}
+diff --git a/src/app/(workspace)/settings/page.tsx b/src/app/(workspace)/settings/page.tsx
+index 3cbccb2..bdb98ca 100644
+--- a/src/app/(workspace)/settings/page.tsx
++++ b/src/app/(workspace)/settings/page.tsx
+@@ -1,4 +1,5 @@
+ import { Building2, Info, Users, Layers } from "lucide-react";
++import { AddMemberForm } from "./AddMemberForm";
+ import { requirePageSession } from "@/lib/auth/session";
+ import {
+   getCompanyMembers,
+@@ -28,10 +29,10 @@ export default async function SettingsPage() {
+       <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-xs text-sky-900 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200">
+         <Info className="mt-0.5 h-4 w-4 shrink-0" />
+         <p>
+-          <strong>Read-only view:</strong> No approved n8n mutation webhook exists
+-          for adding or editing company members or departments. Per project
+-          architecture rules, direct database writes from the frontend are
+-          disabled to preserve RLS and workflow authority.
++          <strong>Departments are read-only:</strong> no approved n8n mutation
++          webhook exists for adding or editing departments. Team members can be
++          added by a Company Admin below; every other company setting stays
++          read-only so RLS and workflow authority are preserved.
+         </p>
+       </div>
+ 
+@@ -148,6 +149,10 @@ export default async function SettingsPage() {
+           </table>
+         </section>
+       </div>
++
++      {session.activeCompany.role === "company_admin" ? (
++        <AddMemberForm companyName={session.activeCompany.name} />
++      ) : null}
+     </div>
+   );
+ }
+diff --git a/src/app/api/company/create/route.ts b/src/app/api/company/create/route.ts
+index ec8b09c..a389566 100644
+--- a/src/app/api/company/create/route.ts
++++ b/src/app/api/company/create/route.ts
+@@ -2,12 +2,15 @@ import { randomUUID } from "node:crypto";
+ import { NextResponse, type NextRequest } from "next/server";
+ import { z } from "zod";
+ import { AuthError, requireApiSessionForOnboarding } from "@/lib/auth/session";
++import { createSupabaseServerClient } from "@/lib/auth/supabase";
+ import { ACTIVE_COMPANY_COOKIE } from "@/lib/auth/session";
+ import { DatabaseConfigError, DatabaseQueryError } from "@/lib/db/pool";
+ import {
+   SupabaseAdminConfigError,
+   SupabaseAdminError,
++  adminCreateAuthUser,
+   adminInsert,
++  adminListAuthUsers,
+   adminRpc,
+   adminSelect,
+ } from "@/lib/supabase/admin";
+@@ -16,6 +19,13 @@ const createCompanySchema = z.object({
+   name: z.string().trim().min(1).max(120),
+   employeeCount: z.number().int().min(1).max(1000000).nullable().optional(),
+   requestId: z.string().uuid().optional(),
++  admin: z
++    .object({
++      fullName: z.string().trim().min(1).max(100),
++      email: z.string().trim().email().max(254),
++      password: z.string().min(8).max(72),
++    })
++    .optional(),
+   teamMembers: z
+     .array(
+       z.object({
+@@ -44,10 +54,6 @@ function uuidFromRpc(value: unknown): string | null {
+ 
+ export async function POST(request: NextRequest) {
+   try {
+-    // 1) Derive the user id ONLY from the server-verified Supabase session.
+-    const session = await requireApiSessionForOnboarding();
+-    const userId = session.user.id;
+-
+     const body = await request.json().catch(() => null);
+     const parsed = createCompanySchema.safeParse(body);
+     if (!parsed.success) {
+@@ -57,6 +63,65 @@ export async function POST(request: NextRequest) {
+       );
+     }
+ 
++    // 1) Caller identity: the server-verified session, or a new Company Admin
++    //    account created from the email + password entered on /company/new.
++    let userId: string;
++    let newAdminId: string | null = null;
++    let session: Awaited<ReturnType<typeof requireApiSessionForOnboarding>> | null =
++      null;
++
++    try {
++      session = await requireApiSessionForOnboarding();
++      userId = session.user.id;
++    } catch (authErr) {
++      if (!(authErr instanceof AuthError) || authErr.status !== 401) throw authErr;
++
++      const admin = parsed.data.admin;
++      if (!admin) {
++        return NextResponse.json(
++          {
++            ok: false,
++            error: "UNAUTHORIZED",
++            message:
++              "Sign in first, or enter the name, email and password for the new Company Admin.",
++          },
++          { status: 401 }
++        );
++      }
++
++      const email = admin.email.toLowerCase();
++      const authUsers = await adminListAuthUsers();
++      if (authUsers.some((u) => (u.email || "").toLowerCase() === email)) {
++        return NextResponse.json(
++          {
++            ok: false,
++            error: "EMAIL_EXISTS",
++            message:
++              "An account already exists for this email. Sign in first, then create the company from inside your session.",
++          },
++          { status: 409 }
++        );
++      }
++
++      const created = await adminCreateAuthUser({ email, password: admin.password });
++      if (!created?.id) {
++        return NextResponse.json(
++          {
++            ok: false,
++            error: "AUTH_USER_CREATE_FAILED",
++            message: "Supabase Auth did not return a user id for the new admin.",
++          },
++          { status: 502 }
++        );
++      }
++      userId = created.id;
++      newAdminId = created.id;
++
++      // Sign the brand-new admin in so the browser lands inside the app.
++      const supabase = await createSupabaseServerClient();
++      await supabase.auth.signInWithPassword({ email, password: admin.password });
++    }
++
+     const { name, employeeCount, teamMembers = [] } = parsed.data;
+ 
+     // Idempotency: prefer an explicit request id, otherwise a per-request UUID.
+@@ -87,6 +152,22 @@ export async function POST(request: NextRequest) {
+       );
+     }
+ 
++    // 2b) Profile display name for a brand-new admin account.
++    if (newAdminId) {
++      try {
++        await adminInsert(
++          "profiles",
++          {
++            id: newAdminId,
++            full_name: parsed.data.admin?.fullName || null,
++          },
++          { schema: "operational" }
++        );
++      } catch {
++        // The membership created by smarthire_create_company is what grants access.
++      }
++    }
++
+     // 3) Invitations via the existing server-only RPC.
+     const warnings: string[] = [];
+     for (const member of teamMembers) {
+diff --git a/src/app/api/company/members/route.ts b/src/app/api/company/members/route.ts
+new file mode 100644
+index 0000000..88d41a0
+--- /dev/null
++++ b/src/app/api/company/members/route.ts
+@@ -0,0 +1,205 @@
++import { NextResponse, type NextRequest } from "next/server";
++import { z } from "zod";
++import { AuthError, requireApiSession } from "@/lib/auth/session";
++import { isAdmin } from "@/lib/auth/permissions";
++import { DatabaseConfigError, DatabaseQueryError } from "@/lib/db/pool";
++import {
++  SupabaseAdminConfigError,
++  SupabaseAdminError,
++  adminCreateAuthUser,
++  adminInsert,
++  adminListAuthUsers,
++  adminPatch,
++  adminSelect,
++} from "@/lib/supabase/admin";
++
++const addMemberSchema = z.object({
++  fullName: z.string().trim().min(1).max(100),
++  email: z.string().trim().email().max(254),
++  password: z.string().min(8).max(72),
++  role: z.enum([
++    "company_admin",
++    "hr_manager",
++    "recruiter",
++    "hiring_manager",
++    "interviewer",
++  ]),
++});
++
++export async function POST(request: NextRequest) {
++  try {
++    // 1) Caller identity and company come ONLY from the server-verified session.
++    const session = await requireApiSession();
++    const companyId = session.activeCompany.id;
++
++    if (!isAdmin(session.activeCompany.role)) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "FORBIDDEN",
++          message: "Only a Company Admin of this company can add team members.",
++        },
++        { status: 403 }
++      );
++    }
++
++    const body = await request.json().catch(() => null);
++    const parsed = addMemberSchema.safeParse(body);
++    if (!parsed.success) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "INVALID_INPUT",
++          message: parsed.error.issues[0]?.message || "Invalid member details.",
++        },
++        { status: 400 }
++      );
++    }
++
++    const email = parsed.data.email.toLowerCase();
++    const fullName = parsed.data.fullName;
++    const role = parsed.data.role;
++
++    // 2) Reuse an existing Auth user instead of failing on a duplicate email.
++    const authUsers = await adminListAuthUsers();
++    const existing = authUsers.find(
++      (u) => (u.email || "").toLowerCase() === email
++    );
++
++    let userId: string;
++    let createdAuthUser = false;
++
++    if (existing) {
++      userId = existing.id;
++      const alreadyMember = await adminSelect<{ id: string }>(
++        "company_members",
++        `company_id=eq.${companyId}&user_id=eq.${userId}&select=id&limit=1`,
++        { schema: "operational" }
++      );
++      if (alreadyMember.length > 0) {
++        return NextResponse.json(
++          {
++            ok: false,
++            error: "ALREADY_MEMBER",
++            message: "That email already belongs to a member of this company.",
++          },
++          { status: 409 }
++        );
++      }
++    } else {
++      const created = await adminCreateAuthUser({
++        email,
++        password: parsed.data.password,
++      });
++      if (!created?.id) {
++        return NextResponse.json(
++          {
++            ok: false,
++            error: "AUTH_USER_CREATE_FAILED",
++            message: "Supabase Auth did not return a user id for the new member.",
++          },
++          { status: 502 }
++        );
++      }
++      userId = created.id;
++      createdAuthUser = true;
++    }
++
++    // 3) Membership row for the caller's active company (never a client-supplied id).
++    await adminInsert(
++      "company_members",
++      {
++        company_id: companyId,
++        user_id: userId,
++        role,
++        is_active: true,
++      },
++      { schema: "operational" }
++    );
++
++    // 4) Display name in the profile row, so the member list shows a name.
++    try {
++      const profile = await adminSelect<{ id: string }>(
++        "profiles",
++        `id=eq.${userId}&select=id&limit=1`,
++        { schema: "operational" }
++      );
++      if (profile.length > 0) {
++        await adminPatch(
++          "profiles",
++          `id=eq.${userId}`,
++          { full_name: fullName },
++          { schema: "operational" }
++        );
++      } else {
++        await adminInsert(
++          "profiles",
++          { id: userId, full_name: fullName },
++          { schema: "operational" }
++        );
++      }
++    } catch {
++      // The membership is what grants access; a missing display name is not fatal.
++    }
++
++    return NextResponse.json(
++      {
++        ok: true,
++        userId,
++        email,
++        fullName,
++        role,
++        companyId,
++        companyName: session.activeCompany.name,
++        createdAuthUser,
++        message: createdAuthUser
++          ? `${fullName} can sign in now with ${email}.`
++          : `${fullName} was added to ${session.activeCompany.name}. Their existing password is unchanged.`,
++      },
++      { status: 201, headers: { "Cache-Control": "no-store" } }
++    );
++  } catch (err) {
++    if (err instanceof AuthError) {
++      return NextResponse.json(
++        { ok: false, error: err.code, message: err.message },
++        { status: err.status }
++      );
++    }
++    if (err instanceof SupabaseAdminConfigError) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: err.code,
++          message: err.message,
++          action:
++            "Set SUPABASE_SERVICE_ROLE_KEY in .env.local and restart the dev server.",
++        },
++        { status: 503 }
++      );
++    }
++    if (err instanceof SupabaseAdminError) {
++      return NextResponse.json(
++        { ok: false, error: err.code, message: err.message },
++        { status: err.status }
++      );
++    }
++    if (err instanceof DatabaseConfigError || err instanceof DatabaseQueryError) {
++      return NextResponse.json(
++        { ok: false, error: err.code, message: err.message },
++        { status: err.status }
++      );
++    }
++    console.error(
++      "Add team member error:",
++      err instanceof Error ? err.name : "unknown"
++    );
++    return NextResponse.json(
++      {
++        ok: false,
++        error: "ADD_MEMBER_FAILED",
++        message: "Could not add the team member.",
++      },
++      { status: 500 }
++    );
++  }
++}
+diff --git a/src/app/company/new/page.tsx b/src/app/company/new/page.tsx
+index 7950b11..a7a8203 100644
+--- a/src/app/company/new/page.tsx
++++ b/src/app/company/new/page.tsx
+@@ -30,6 +30,9 @@ function CompanyFormContent() {
+   
+   const isPostLogin = searchParams.get("post_login") === "true";
+ 
++  const [adminFullName, setAdminFullName] = useState("");
++  const [adminEmail, setAdminEmail] = useState("");
++  const [adminPassword, setAdminPassword] = useState("");
+   const [companyName, setCompanyName] = useState("");
+   const [employeeCount, setEmployeeCount] = useState("");
+   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+@@ -98,6 +101,14 @@ function CompanyFormContent() {
+           name: companyName.trim(),
+           employeeCount: employeeCount ? parseInt(employeeCount, 10) : null,
+           requestId,
++          admin:
++            adminEmail.trim() && adminPassword
++              ? {
++                  fullName: adminFullName.trim() || adminEmail.trim(),
++                  email: adminEmail.trim(),
++                  password: adminPassword,
++                }
++              : undefined,
+           teamMembers: teamMembers
+             .filter(
+               (m) => m.fullName.trim() || m.email.trim()
+@@ -251,6 +262,76 @@ function CompanyFormContent() {
+                   </div>
+                 )}
+ 
++                {/* Admin Account Section */}
++                <fieldset className="mb-6 space-y-4 rounded-xl border border-slate-200 p-4 dark:border-navy-800">
++                  <legend className="flex items-center gap-2 px-1 text-base font-semibold text-navy-900 dark:text-white">
++                    <Shield className="h-5 w-5 text-teal-600" />
++                    {locale === "ar" ? "حساب مدير الشركة" : "Your Admin Account"}
++                  </legend>
++                  <p className="text-xs text-slate-500">
++                    {locale === "ar"
++                      ? "إذا لم تكن مسجلاً الدخول، أدخل بريدك وكلمة المرور وسننشئ حسابك ونسجّل دخولك مباشرة. إذا كنت مسجلاً الدخول بالفعل فاتركها فارغة."
++                      : "If you are not signed in, enter your email and a password: we create your account, make you Company Admin, and sign you in. If you are already signed in, leave these empty."}
++                  </p>
++                  <div>
++                    <label
++                      htmlFor="adminFullName"
++                      className="mb-1.5 block text-sm font-medium text-navy-800 dark:text-slate-200"
++                    >
++                      {locale === "ar" ? "اسمك الكامل" : "Your Full Name"}
++                    </label>
++                    <input
++                      id="adminFullName"
++                      type="text"
++                      maxLength={100}
++                      value={adminFullName}
++                      onChange={(e) => setAdminFullName(e.target.value)}
++                      placeholder={locale === "ar" ? "مثال: محمد أحمد" : "e.g., Mona Adel"}
++                      className="input-base"
++                      autoComplete="name"
++                    />
++                  </div>
++                  <div className="grid gap-4 sm:grid-cols-2">
++                    <div>
++                      <label
++                        htmlFor="adminEmail"
++                        className="mb-1.5 block text-sm font-medium text-navy-800 dark:text-slate-200"
++                      >
++                        {locale === "ar" ? "بريدك الإلكتروني" : "Your Email"}
++                      </label>
++                      <input
++                        id="adminEmail"
++                        type="email"
++                        maxLength={254}
++                        value={adminEmail}
++                        onChange={(e) => setAdminEmail(e.target.value)}
++                        placeholder="you@company.test"
++                        className="input-base"
++                        autoComplete="email"
++                      />
++                    </div>
++                    <div>
++                      <label
++                        htmlFor="adminPassword"
++                        className="mb-1.5 block text-sm font-medium text-navy-800 dark:text-slate-200"
++                      >
++                        {locale === "ar" ? "كلمة المرور (٨ أحرف على الأقل)" : "Password (min 8 chars)"}
++                      </label>
++                      <input
++                        id="adminPassword"
++                        type="password"
++                        minLength={8}
++                        maxLength={72}
++                        value={adminPassword}
++                        onChange={(e) => setAdminPassword(e.target.value)}
++                        placeholder={locale === "ar" ? "كلمة مرور للدخول لاحقاً" : "Password you will use to sign in"}
++                        className="input-base"
++                        autoComplete="new-password"
++                      />
++                    </div>
++                  </div>
++                </fieldset>
++
+                 {/* Company Info Section */}
+                 <fieldset className="space-y-4">
+                   <legend className="flex items-center gap-2 text-base font-semibold text-navy-900 dark:text-white">
+-- 
+2.34.1
+

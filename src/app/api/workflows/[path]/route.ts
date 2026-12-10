@@ -7,6 +7,7 @@ import { GatewayError, invokeWorkflow } from "@/lib/n8n/gateway";
 import { recordDiagnosticsEntry } from "@/lib/n8n/diagnostics-store";
 import { DatabaseConfigError, DatabaseQueryError } from "@/lib/db/pool";
 import {
+  isActiveCompanyMember,
   verifyApproverMemberships,
   verifyRecordOwnership,
 } from "@/lib/db/queries";
@@ -30,6 +31,7 @@ import {
   manageInterviewSchema,
   managementReportSchema,
   offerIdSchema,
+  proposeInterviewSchema,
   requisitionIdSchema,
   reviewBackgroundCheckSchema,
   screenCvSchema,
@@ -333,7 +335,39 @@ export async function POST(
         break;
       }
 
-      case "wf-05-propose":
+      case "wf-05-propose": {
+        const p = proposeInterviewSchema.safeParse(rawBody);
+        if (!p.success) {
+          return NextResponse.json(
+            { ok: false, error: "INVALID_INPUT", message: p.error.issues[0]?.message },
+            { status: 400 }
+          );
+        }
+        if (!(await verifyRecordOwnership(companyId, "application", p.data.application_id))) {
+          return NextResponse.json(
+            { ok: false, error: "NOT_FOUND", message: "Application not found in active company" },
+            { status: 404 }
+          );
+        }
+        const interviewerUserId = p.data.interviewer_user_id || null;
+        if (interviewerUserId && !(await isActiveCompanyMember(companyId, interviewerUserId))) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: "INVALID_INTERVIEWER",
+              message: "Choose an interviewer who is an active member of this company.",
+            },
+            { status: 400 }
+          );
+        }
+        validatedPayload = {
+          ...p.data,
+          interviewer_user_id: interviewerUserId,
+          company_id: companyId,
+        };
+        break;
+      }
+
       case "wf-07-prepare":
       case "wf-08-draft":
       case "wf-10-start":
@@ -511,8 +545,13 @@ export async function POST(
             { status: 404 }
           );
         }
-        validatedPayload = { ...p.data, company_id: companyId };
-        break;
+     validatedPayload = {
+  ...p.data,
+  company_id: companyId,
+  app_base_url: resolveAppBaseUrl(request),
+  sender_email: (process.env.OFFER_SENDER_EMAIL || "").trim() || "offers@smarthire.local",
+};
+break;
       }
 
       case "wf-10-review": {

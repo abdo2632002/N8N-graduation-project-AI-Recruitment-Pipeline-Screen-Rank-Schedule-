@@ -1,0 +1,613 @@
+# P1 - Department creation with a manager picker (app only, no schema change).
+# Adds a "New department" block to the requisition form: name + a manager select built from the
+# company's existing active members (never free text), and a POST /api/company/departments route
+# that writes operational.departments with manager_user_id set to a verified active member.
+# Files: jobs/new/CreateRequisitionForm.tsx, jobs/new/page.tsx, new api/company/departments/route.ts
+# Undo: git apply -R P1-department-manager-picker.patch   (no migration, no data change)
+
+diff --git a/src/app/(workspace)/jobs/new/CreateRequisitionForm.tsx b/src/app/(workspace)/jobs/new/CreateRequisitionForm.tsx
+index 464115a..611fc34 100644
+--- a/src/app/(workspace)/jobs/new/CreateRequisitionForm.tsx
++++ b/src/app/(workspace)/jobs/new/CreateRequisitionForm.tsx
+@@ -14,13 +14,23 @@ import type {
+ export function CreateRequisitionForm({
+   departments,
+   eligibleApprovers,
++  teamMembers = [],
++  canManageDepartments = false,
+ }: {
+   departments: DepartmentRecord[];
+   eligibleApprovers: MemberRecord[];
++  teamMembers?: MemberRecord[];
++  canManageDepartments?: boolean;
+ }) {
+   const router = useRouter();
+   const { pushToast } = useApp();
+   const [departmentId, setDepartmentId] = useState(departments[0]?.id || "");
++  const [deptList, setDeptList] = useState<DepartmentRecord[]>(departments);
++  const [showNewDept, setShowNewDept] = useState(false);
++  const [newDeptName, setNewDeptName] = useState("");
++  const [newDeptManagerId, setNewDeptManagerId] = useState("");
++  const [deptBusy, setDeptBusy] = useState(false);
++  const [managerBusy, setManagerBusy] = useState(false);
+   const [title, setTitle] = useState("");
+   const [description, setDescription] = useState("");
+   const [headcount, setHeadcount] = useState("1");
+@@ -41,6 +51,128 @@ export function CreateRequisitionForm({
+     );
+   }
+ 
++  const selectedDept = deptList.find((d) => d.id === departmentId) || null;
++
++  function memberLabel(m: MemberRecord) {
++    return m.full_name || `${m.role.replace(/_/g, " ")} ${m.user_id.slice(0, 8)}`;
++  }
++
++  async function handleSetManager(managerUserId: string | null) {
++    if (!departmentId) return;
++    setManagerBusy(true);
++    try {
++      const res = await fetch("/api/company/departments", {
++        method: "PATCH",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({ departmentId, managerUserId }),
++      });
++      const data = await res.json().catch(() => ({}));
++      if (!res.ok || !data.ok) {
++        pushToast({
++          tone: "error",
++          title: "Manager not saved",
++          description: data.message || "Try again.",
++        });
++        return;
++      }
++      const saved = data.department as {
++        id: string;
++        manager_user_id: string | null;
++        manager_name: string | null;
++      };
++      setDeptList((prev) =>
++        prev.map((x) =>
++          x.id === saved.id
++            ? {
++                ...x,
++                manager_user_id: saved.manager_user_id,
++                manager_name: saved.manager_name,
++              }
++            : x
++        )
++      );
++      pushToast({
++        tone: saved.manager_user_id ? "success" : "warning",
++        title: saved.manager_user_id ? "Manager saved" : "No manager set",
++        description: data.message,
++      });
++    } catch {
++      pushToast({
++        tone: "error",
++        title: "Network error",
++        description: "Could not save the manager.",
++      });
++    } finally {
++      setManagerBusy(false);
++    }
++  }
++
++  async function handleCreateDepartment() {
++    const name = newDeptName.trim();
++    if (name.length < 2) {
++      pushToast({
++        tone: "warning",
++        title: "Name too short",
++        description: "A department name needs at least 2 characters.",
++      });
++      return;
++    }
++
++    setDeptBusy(true);
++    try {
++      const res = await fetch("/api/company/departments", {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({ name, managerUserId: newDeptManagerId || null }),
++      });
++      const data = await res.json().catch(() => ({}));
++      if (!res.ok || !data.ok) {
++        pushToast({
++          tone: "error",
++          title: "Department not created",
++          description: data.message || "Try a different name.",
++        });
++        return;
++      }
++
++      const created = data.department as {
++        id: string;
++        name: string;
++        manager_user_id: string | null;
++        manager_name: string | null;
++      };
++      const record: DepartmentRecord = {
++        id: created.id,
++        company_id: data.companyId as string,
++        name: created.name,
++        description: null,
++        manager_user_id: created.manager_user_id,
++        manager_name: created.manager_name,
++        is_active: true,
++      };
++      setDeptList((prev) =>
++        [...prev, record].sort((a, b) => a.name.localeCompare(b.name))
++      );
++      setDepartmentId(created.id);
++      setNewDeptName("");
++      setNewDeptManagerId("");
++      setShowNewDept(false);
++      pushToast({
++        tone: created.manager_user_id ? "success" : "warning",
++        title: created.manager_user_id ? "Department added" : "Department added without a manager",
++        description: data.message || `${created.name} is selected for this requisition.`,
++      });
++    } catch {
++      pushToast({
++        tone: "error",
++        title: "Network error",
++        description: "Could not create the department.",
++      });
++    } finally {
++      setDeptBusy(false);
++    }
++  }
++
+   async function handleSubmit(e: React.FormEvent) {
+     e.preventDefault();
+     if (approverIds.length === 0) {
+@@ -94,9 +226,20 @@ export function CreateRequisitionForm({
+       <form onSubmit={handleSubmit} className="space-y-5">
+         <div className="grid gap-4 sm:grid-cols-2">
+           <div>
+-            <label htmlFor="department_id" className="mb-1 block text-sm font-medium">
+-              Department *
+-            </label>
++            <div className="mb-1 flex items-center justify-between gap-2">
++              <label htmlFor="department_id" className="text-sm font-medium">
++                Department *
++              </label>
++              {canManageDepartments && (
++                <button
++                  type="button"
++                  onClick={() => setShowNewDept((v) => !v)}
++                  className="text-xs font-medium text-teal-600 hover:underline dark:text-teal-400"
++                >
++                  {showNewDept ? "Cancel" : "+ New department"}
++                </button>
++              )}
++            </div>
+             <select
+               id="department_id"
+               required
+@@ -105,12 +248,95 @@ export function CreateRequisitionForm({
+               className="input-base"
+             >
+               <option value="">Select department…</option>
+-              {departments.map((d) => (
++              {deptList.map((d) => (
+                 <option key={d.id} value={d.id}>
+                   {d.name}
+                 </option>
+               ))}
+             </select>
++            {canManageDepartments && !showNewDept && (
++              <div className="mt-2">
++                <label
++                  htmlFor="dept_manager"
++                  className="mb-1 block text-[11px] font-medium text-slate-500"
++                >
++                  Manager (used as the interviewer for WF-05)
++                </label>
++                <select
++                  id="dept_manager"
++                  value={selectedDept?.manager_user_id || ""}
++                  disabled={managerBusy || !departmentId}
++                  onChange={(e) => void handleSetManager(e.target.value || null)}
++                  className="input-base text-xs"
++                >
++                  <option value="">No manager — interviews cannot be scheduled</option>
++                  {teamMembers.map((m) => (
++                    <option key={m.user_id} value={m.user_id}>
++                      {memberLabel(m)}
++                    </option>
++                  ))}
++                </select>
++                {departmentId && !selectedDept?.manager_user_id && (
++                  <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
++                    Without a manager WF-05 will refuse to schedule interviews for
++                    requisitions in this department.
++                  </p>
++                )}
++              </div>
++            )}
++            {canManageDepartments && showNewDept && (
++              <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-navy-800 dark:bg-navy-950">
++                <div className="flex items-center gap-2">
++                  <input
++                    id="new_department_name"
++                    type="text"
++                    value={newDeptName}
++                    maxLength={80}
++                    onChange={(e) => setNewDeptName(e.target.value)}
++                    onKeyDown={(e) => {
++                      if (e.key === "Enter") {
++                        e.preventDefault();
++                        void handleCreateDepartment();
++                      }
++                    }}
++                    placeholder="e.g., Marketing"
++                    className="input-base"
++                    autoFocus
++                  />
++                  <button
++                    type="button"
++                    disabled={deptBusy}
++                    onClick={() => void handleCreateDepartment()}
++                    className="btn-primary whitespace-nowrap px-3 py-2 text-xs"
++                  >
++                    {deptBusy ? "Adding…" : "Add"}
++                  </button>
++                </div>
++                <label
++                  htmlFor="new_department_manager"
++                  className="mt-2 block text-[11px] font-medium text-slate-500"
++                >
++                  Department manager (used as the interviewer for WF-05)
++                </label>
++                <select
++                  id="new_department_manager"
++                  value={newDeptManagerId}
++                  onChange={(e) => setNewDeptManagerId(e.target.value)}
++                  className="input-base text-xs"
++                >
++                  <option value="">No manager — interviews cannot be scheduled</option>
++                  {teamMembers.map((m) => (
++                    <option key={m.user_id} value={m.user_id}>
++                      {memberLabel(m)}
++                    </option>
++                  ))}
++                </select>
++                <p className="mt-1 text-[11px] text-slate-500">
++                  Optional, but WF-05 needs it to schedule interviews. Created in the active
++                  company and selected here.
++                </p>
++              </div>
++            )}
+           </div>
+           <div>
+             <label htmlFor="title" className="mb-1 block text-sm font-medium">
+diff --git a/src/app/(workspace)/jobs/new/page.tsx b/src/app/(workspace)/jobs/new/page.tsx
+index eebc4b0..a3b3dd0 100644
+--- a/src/app/(workspace)/jobs/new/page.tsx
++++ b/src/app/(workspace)/jobs/new/page.tsx
+@@ -2,7 +2,11 @@ import Link from "next/link";
+ import { redirect } from "next/navigation";
+ import { ArrowLeft } from "lucide-react";
+ import { requirePageSession } from "@/lib/auth/session";
+-import { isRecruitingStaff, APPROVER_ROLES } from "@/lib/auth/permissions";
++import {
++  isRecruitingStaff,
++  isHrOrAdmin,
++  APPROVER_ROLES,
++} from "@/lib/auth/permissions";
+ import { getCompanyMembers, getDepartments } from "@/lib/db/queries";
+ import { PageHeader } from "@/components/ui/Primitives";
+ import { CreateRequisitionForm } from "@/app/(workspace)/jobs/new/CreateRequisitionForm";
+@@ -41,6 +45,8 @@ export default async function NewRequisitionPage() {
+       <CreateRequisitionForm
+         departments={departments}
+         eligibleApprovers={eligibleApprovers}
++        teamMembers={members}
++        canManageDepartments={isHrOrAdmin(session.activeCompany.role)}
+       />
+     </div>
+   );
+diff --git a/src/app/api/company/departments/route.ts b/src/app/api/company/departments/route.ts
+new file mode 100644
+index 0000000..aeeae5e
+--- /dev/null
++++ b/src/app/api/company/departments/route.ts
+@@ -0,0 +1,296 @@
++import { NextResponse, type NextRequest } from "next/server";
++import { z } from "zod";
++import { AuthError, requireApiSession } from "@/lib/auth/session";
++import { isHrOrAdmin } from "@/lib/auth/permissions";
++import { DatabaseConfigError, DatabaseQueryError } from "@/lib/db/pool";
++import {
++  SupabaseAdminConfigError,
++  SupabaseAdminError,
++  adminInsert,
++  adminPatch,
++  adminSelect,
++} from "@/lib/supabase/admin";
++
++const createDepartmentSchema = z.object({
++  name: z
++    .string()
++    .trim()
++    .min(2, "Department name must be at least 2 characters.")
++    .max(80, "Department name must be 80 characters or fewer."),
++  managerUserId: z.string().uuid().nullable().optional(),
++});
++
++const updateDepartmentSchema = z.object({
++  departmentId: z.string().uuid(),
++  managerUserId: z.string().uuid().nullable(),
++});
++
++const NO_MANAGER_NOTE =
++  "No manager set: interviews in this department cannot be scheduled until a manager is assigned, because WF-05 uses the department manager as the interviewer.";
++
++async function memberName(companyId: string, userId: string): Promise<string | null> {
++  const rows = await adminSelect<{ full_name: string | null }>(
++    "profiles",
++    `id=eq.${userId}&select=full_name&limit=1`,
++    { schema: "operational" }
++  );
++  void companyId;
++  return rows[0]?.full_name ?? null;
++}
++
++async function activeMemberExists(companyId: string, userId: string): Promise<boolean> {
++  const rows = await adminSelect<{ id: string }>(
++    "company_members",
++    `company_id=eq.${companyId}&user_id=eq.${userId}&is_active=eq.true&select=id&limit=1`,
++    { schema: "operational" }
++  );
++  return rows.length > 0;
++}
++
++export async function POST(request: NextRequest) {
++  try {
++    // 1) Caller and company come ONLY from the server-verified session.
++    const session = await requireApiSession();
++    const companyId = session.activeCompany.id;
++
++    if (!isHrOrAdmin(session.activeCompany.role)) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "FORBIDDEN",
++          message: "Only a Company Admin or HR Manager can add departments.",
++        },
++        { status: 403 }
++      );
++    }
++
++    const body = await request.json().catch(() => null);
++    const parsed = createDepartmentSchema.safeParse(body);
++    if (!parsed.success) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "INVALID_INPUT",
++          message: parsed.error.issues[0]?.message || "Invalid department name.",
++        },
++        { status: 400 }
++      );
++    }
++
++    const name = parsed.data.name;
++    const managerUserId = parsed.data.managerUserId ?? null;
++
++    // 2) The manager must be an active member of this company (composite FK).
++    if (managerUserId && !(await activeMemberExists(companyId, managerUserId))) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "INVALID_MANAGER",
++          message: "The selected manager is not an active member of this company.",
++        },
++        { status: 400 }
++      );
++    }
++
++    // 3) Duplicate names are per company (uq_departments_company_name); catch
++    //    case variants too so the select does not end up with two "Marketing".
++    const existing = await adminSelect<{ id: string }>(
++      "departments",
++      `company_id=eq.${companyId}&name=ilike.${encodeURIComponent(name)}&select=id&limit=1`,
++      { schema: "operational" }
++    );
++    if (existing.length > 0) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "DEPARTMENT_EXISTS",
++          message: `"${name}" already exists in ${session.activeCompany.name}.`,
++        },
++        { status: 409 }
++      );
++    }
++
++    // 4) Insert for the caller's active company.
++    const inserted = await adminInsert<
++      Array<{ id: string; name: string; manager_user_id: string | null }>
++    >(
++      "departments",
++      { company_id: companyId, name, is_active: true, manager_user_id: managerUserId },
++      { schema: "operational" }
++    );
++    const row = Array.isArray(inserted) ? inserted[0] : null;
++    if (!row?.id) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "DEPARTMENT_INSERT_FAILED",
++          message: "The department was not created.",
++        },
++        { status: 502 }
++      );
++    }
++
++    const managerName = row.manager_user_id
++      ? await memberName(companyId, row.manager_user_id)
++      : null;
++
++    return NextResponse.json(
++      {
++        ok: true,
++        companyId,
++        companyName: session.activeCompany.name,
++        department: {
++          id: row.id,
++          name: row.name,
++          manager_user_id: row.manager_user_id,
++          manager_name: managerName,
++        },
++        note: row.manager_user_id ? null : NO_MANAGER_NOTE,
++        message: row.manager_user_id
++          ? `"${row.name}" was added to ${session.activeCompany.name}. Interviews in it will use ${
++              managerName || "its manager"
++            } as the interviewer.`
++          : `"${row.name}" was added to ${session.activeCompany.name}, without a manager. ${NO_MANAGER_NOTE}`,
++      },
++      { status: 201, headers: { "Cache-Control": "no-store" } }
++    );
++  } catch (err) {
++    return handleError(err, "Create department error", "CREATE_DEPARTMENT_FAILED");
++  }
++}
++
++export async function PATCH(request: NextRequest) {
++  try {
++    const session = await requireApiSession();
++    const companyId = session.activeCompany.id;
++
++    if (!isHrOrAdmin(session.activeCompany.role)) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "FORBIDDEN",
++          message: "Only a Company Admin or HR Manager can change a department manager.",
++        },
++        { status: 403 }
++      );
++    }
++
++    const body = await request.json().catch(() => null);
++    const parsed = updateDepartmentSchema.safeParse(body);
++    if (!parsed.success) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "INVALID_INPUT",
++          message: parsed.error.issues[0]?.message || "Invalid department update.",
++        },
++        { status: 400 }
++      );
++    }
++
++    const { departmentId, managerUserId } = parsed.data;
++
++    // The department must belong to the caller's active company.
++    const owned = await adminSelect<{ id: string; name: string }>(
++      "departments",
++      `id=eq.${departmentId}&company_id=eq.${companyId}&select=id,name&limit=1`,
++      { schema: "operational" }
++    );
++    if (owned.length === 0) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "NOT_FOUND",
++          message: "Department not found in the active company.",
++        },
++        { status: 404 }
++      );
++    }
++
++    if (managerUserId && !(await activeMemberExists(companyId, managerUserId))) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "INVALID_MANAGER",
++          message: "The selected manager is not an active member of this company.",
++        },
++        { status: 400 }
++      );
++    }
++
++    await adminPatch(
++      "departments",
++      `id=eq.${departmentId}&company_id=eq.${companyId}`,
++      { manager_user_id: managerUserId },
++      { schema: "operational" }
++    );
++
++    const managerName = managerUserId ? await memberName(companyId, managerUserId) : null;
++
++    return NextResponse.json(
++      {
++        ok: true,
++        department: {
++          id: owned[0].id,
++          name: owned[0].name,
++          manager_user_id: managerUserId,
++          manager_name: managerName,
++        },
++        note: managerUserId ? null : NO_MANAGER_NOTE,
++        message: managerUserId
++          ? `${owned[0].name} now uses ${managerName || "the selected member"} as the interviewer for WF-05.`
++          : `${owned[0].name} has no manager. ${NO_MANAGER_NOTE}`,
++      },
++      { status: 200, headers: { "Cache-Control": "no-store" } }
++    );
++  } catch (err) {
++    return handleError(err, "Update department manager error", "UPDATE_DEPARTMENT_FAILED");
++  }
++}
++
++function handleError(err: unknown, logLabel: string, fallbackCode: string) {
++  if (err instanceof AuthError) {
++    return NextResponse.json(
++      { ok: false, error: err.code, message: err.message },
++      { status: err.status }
++    );
++  }
++  if (err instanceof SupabaseAdminConfigError) {
++    return NextResponse.json(
++      {
++        ok: false,
++        error: err.code,
++        message: err.message,
++        action: "Set SUPABASE_SERVICE_ROLE_KEY in .env.local and restart the dev server.",
++      },
++      { status: 503 }
++    );
++  }
++  if (err instanceof SupabaseAdminError) {
++    if (err.code === "23505" || err.status === 409) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "DEPARTMENT_EXISTS",
++          message: "A department with that name already exists.",
++        },
++        { status: 409 }
++      );
++    }
++    return NextResponse.json(
++      { ok: false, error: err.code, message: err.message },
++      { status: err.status }
++    );
++  }
++  if (err instanceof DatabaseConfigError || err instanceof DatabaseQueryError) {
++    return NextResponse.json(
++      { ok: false, error: err.code, message: err.message },
++      { status: err.status }
++    );
++  }
++  console.error(logLabel + ":", err instanceof Error ? err.name : "unknown");
++  return NextResponse.json(
++    { ok: false, error: fallbackCode, message: "Could not save the department." },
++    { status: 500 }
++  );
++}

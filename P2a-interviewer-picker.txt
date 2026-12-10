@@ -1,0 +1,320 @@
+# P2 (app half) - Interviewer picker on the interview propose form (no schema change).
+# Adds an "Interviewer" select built from the company's active members to the propose controls on
+# /interviews and on the application page, and passes interviewer_user_id through the wf-05-propose
+# route (validated as an active company member; omitted means the workflow falls back to the
+# requisition department manager).
+# Files: lib/validators/workflows.ts, lib/db/queries.ts (isActiveCompanyMember), api/workflows/[path]/route.ts,
+#        (workspace)/interviews/{page,InterviewsClient}.tsx, (workspace)/applications/[id]/{page,ApplicationActionBar}.tsx
+# Undo: git apply -R P2a-app-interviewer-picker.patch   (no migration, no data change)
+
+diff --git a/src/app/(workspace)/applications/[id]/ApplicationActionBar.tsx b/src/app/(workspace)/applications/[id]/ApplicationActionBar.tsx
+index 8c8c2a9..6f9a595 100644
+--- a/src/app/(workspace)/applications/[id]/ApplicationActionBar.tsx
++++ b/src/app/(workspace)/applications/[id]/ApplicationActionBar.tsx
+@@ -6,7 +6,7 @@ import { Calendar, CheckCircle2, RefreshCw, Sparkles, XCircle } from "lucide-rea
+ import { callWorkflowJson } from "@/lib/client/workflows";
+ import { useApp } from "@/components/providers/AppProviders";
+ import { WorkflowResultAlert } from "@/components/ui/Primitives";
+-import type { ApplicationStage, WorkflowExecutionResult } from "@/types/domain";
++import type { ApplicationStage, MemberRecord, WorkflowExecutionResult } from "@/types/domain";
+ 
+ export function ApplicationActionBar({
+   applicationId,
+@@ -15,6 +15,7 @@ export function ApplicationActionBar({
+   canRecruit,
+   canHr,
+   internalEnabled,
++  members,
+ }: {
+   applicationId: string;
+   stage: ApplicationStage;
+@@ -22,10 +23,12 @@ export function ApplicationActionBar({
+   canRecruit: boolean;
+   canHr: boolean;
+   internalEnabled: boolean;
++  members: MemberRecord[];
+ }) {
+   const router = useRouter();
+   const { pushToast } = useApp();
+   const [excludeReason, setExcludeReason] = useState("");
++  const [interviewerUserId, setInterviewerUserId] = useState("");
+   const [busy, setBusy] = useState(false);
+   const [result, setResult] = useState<WorkflowExecutionResult | null>(null);
+ 
+@@ -139,6 +142,21 @@ export function ApplicationActionBar({
+         )}
+ 
+         {/* WF-05 Propose Interview */}
++        {canHr && ["shortlisted", "interview"].includes(stage) && (
++          <select
++            value={interviewerUserId}
++            onChange={(e) => setInterviewerUserId(e.target.value)}
++            className="input-base max-w-[16rem] text-xs"
++            title="Interviewer. Leave unset to use the department manager."
++          >
++            <option value="">Interviewer: department manager (default)</option>
++            {members.map((m) => (
++              <option key={m.user_id} value={m.user_id}>
++                {m.full_name || m.user_id} · {m.role}
++              </option>
++            ))}
++          </select>
++        )}
+         {canHr && ["shortlisted", "interview"].includes(stage) && (
+           <button
+             type="button"
+@@ -151,7 +169,12 @@ export function ApplicationActionBar({
+             onClick={() =>
+               runAction(
+                 "wf-05-propose",
+-                { application_id: applicationId },
++                {
++                  application_id: applicationId,
++                  ...(interviewerUserId
++                    ? { interviewer_user_id: interviewerUserId }
++                    : {}),
++                },
+                 "Interview Proposal Sent (WF-05)"
+               )
+             }
+diff --git a/src/app/(workspace)/applications/[id]/page.tsx b/src/app/(workspace)/applications/[id]/page.tsx
+index cf210f0..0e2a687 100644
+--- a/src/app/(workspace)/applications/[id]/page.tsx
++++ b/src/app/(workspace)/applications/[id]/page.tsx
+@@ -10,7 +10,7 @@ import {
+ } from "lucide-react";
+ import { requirePageSession } from "@/lib/auth/session";
+ import { getConfigStatus, isValidUuid } from "@/lib/config";
+-import { getApplicationDetail } from "@/lib/db/queries";
++import { getApplicationDetail, getCompanyMembers } from "@/lib/db/queries";
+ import { isHrOrAdmin, isRecruitingStaff } from "@/lib/auth/permissions";
+ import { PageHeader, StatusChip } from "@/components/ui/Primitives";
+ import { formatDate, formatDateTime } from "@/lib/format";
+@@ -27,7 +27,10 @@ export default async function ApplicationDetailPage({
+   if (!isValidUuid(id)) notFound();
+ 
+   const session = await requirePageSession();
+-  const detail = await getApplicationDetail(session.activeCompany.id, id);
++  const [detail, members] = await Promise.all([
++    getApplicationDetail(session.activeCompany.id, id),
++    getCompanyMembers(session.activeCompany.id),
++  ]);
+   if (!detail) notFound();
+ 
+   const {
+@@ -88,6 +91,7 @@ export default async function ApplicationDetailPage({
+         canRecruit={isRecruitingStaff(session.activeCompany.role)}
+         canHr={isHrOrAdmin(session.activeCompany.role)}
+         internalEnabled={cfg.internalTestsEnabled}
++        members={members.filter((m) => m.is_active)}
+       />
+ 
+       <div className="grid gap-6 lg:grid-cols-12">
+diff --git a/src/app/(workspace)/interviews/InterviewsClient.tsx b/src/app/(workspace)/interviews/InterviewsClient.tsx
+index 3afa5fd..5021b35 100644
+--- a/src/app/(workspace)/interviews/InterviewsClient.tsx
++++ b/src/app/(workspace)/interviews/InterviewsClient.tsx
+@@ -19,6 +19,7 @@ import { formatDateTime } from "@/lib/format";
+ import type {
+   ApplicationDetailsRecord,
+   InterviewRecord,
++  MemberRecord,
+   WorkflowExecutionResult,
+ } from "@/types/domain";
+ 
+@@ -29,6 +30,7 @@ export function InterviewsClient({
+   canRecruit,
+   canHr,
+   internalEnabled,
++  members,
+ }: {
+   interviews: InterviewRecord[];
+   shortlistedApps: ApplicationDetailsRecord[];
+@@ -36,12 +38,14 @@ export function InterviewsClient({
+   canRecruit: boolean;
+   canHr: boolean;
+   internalEnabled: boolean;
++  members: MemberRecord[];
+ }) {
+   const router = useRouter();
+   const { pushToast } = useApp();
+   const [proposeAppId, setProposeAppId] = useState(
+     shortlistedApps[0]?.application_id || ""
+   );
++  const [interviewerUserId, setInterviewerUserId] = useState("");
+   const [rescheduleTimes, setRescheduleTimes] = useState<Record<string, string>>({});
+   const [reasons, setReasons] = useState<Record<string, string>>({});
+   const [busy, setBusy] = useState(false);
+@@ -54,6 +58,7 @@ export function InterviewsClient({
+     try {
+       const res = await callWorkflowJson("wf-05-propose", {
+         application_id: proposeAppId,
++        ...(interviewerUserId ? { interviewer_user_id: interviewerUserId } : {}),
+       });
+       setResult(res);
+       pushToast({
+@@ -141,9 +146,9 @@ export function InterviewsClient({
+                 Propose Automated Interview Slot (WF-05)
+               </h2>
+               <p className="mt-1 text-xs text-slate-500">
+-                The existing WF-05 API automatically queries Google Calendar FreeBusy
+-                for the department manager and books the next available 60-minute slot
+-                (staging calendar/recipient redirection applies).
++                WF-05 queries Google Calendar FreeBusy for the chosen interviewer and books
++                the next available 60-minute slot. Leave the interviewer unset to fall back
++                to the requisition department&apos;s manager (staging redirection applies).
+               </p>
+               <select
+                 value={proposeAppId}
+@@ -157,6 +162,18 @@ export function InterviewsClient({
+                   </option>
+                 ))}
+               </select>
++              <select
++                value={interviewerUserId}
++                onChange={(e) => setInterviewerUserId(e.target.value)}
++                className="input-base mt-2 max-w-md"
++              >
++                <option value="">Interviewer: department manager (default)</option>
++                {members.map((m) => (
++                  <option key={m.user_id} value={m.user_id}>
++                    {m.full_name || m.user_id} · {m.role}
++                  </option>
++                ))}
++              </select>
+             </div>
+             <button
+               type="button"
+diff --git a/src/app/(workspace)/interviews/page.tsx b/src/app/(workspace)/interviews/page.tsx
+index 558aa7d..88b5cd8 100644
+--- a/src/app/(workspace)/interviews/page.tsx
++++ b/src/app/(workspace)/interviews/page.tsx
+@@ -1,5 +1,5 @@
+ import { requirePageSession } from "@/lib/auth/session";
+-import { getApplications, getInterviews } from "@/lib/db/queries";
++import { getApplications, getCompanyMembers, getInterviews } from "@/lib/db/queries";
+ import { isHrOrAdmin, isRecruitingStaff } from "@/lib/auth/permissions";
+ import { getConfigStatus } from "@/lib/config";
+ import { PageHeader } from "@/components/ui/Primitives";
+@@ -9,9 +9,10 @@ export const dynamic = "force-dynamic";
+ 
+ export default async function InterviewsPage() {
+   const session = await requirePageSession();
+-  const [interviews, allApps] = await Promise.all([
++  const [interviews, allApps, members] = await Promise.all([
+     getInterviews(session.activeCompany.id),
+     getApplications(session.activeCompany.id),
++    getCompanyMembers(session.activeCompany.id),
+   ]);
+ 
+   const shortlistedApps = allApps.filter((a) =>
+@@ -32,6 +33,7 @@ export default async function InterviewsPage() {
+         canRecruit={isRecruitingStaff(session.activeCompany.role)}
+         canHr={isHrOrAdmin(session.activeCompany.role)}
+         internalEnabled={cfg.internalTestsEnabled}
++        members={members.filter((m) => m.is_active)}
+       />
+     </div>
+   );
+diff --git a/src/app/api/workflows/[path]/route.ts b/src/app/api/workflows/[path]/route.ts
+index 763ebfd..3c66eb5 100644
+--- a/src/app/api/workflows/[path]/route.ts
++++ b/src/app/api/workflows/[path]/route.ts
+@@ -7,6 +7,7 @@ import { GatewayError, invokeWorkflow } from "@/lib/n8n/gateway";
+ import { recordDiagnosticsEntry } from "@/lib/n8n/diagnostics-store";
+ import { DatabaseConfigError, DatabaseQueryError } from "@/lib/db/pool";
+ import {
++  isActiveCompanyMember,
+   verifyApproverMemberships,
+   verifyRecordOwnership,
+ } from "@/lib/db/queries";
+@@ -22,6 +23,7 @@ import {
+   manageInterviewSchema,
+   managementReportSchema,
+   offerIdSchema,
++  proposeInterviewSchema,
+   requisitionIdSchema,
+   reviewBackgroundCheckSchema,
+   screenCvSchema,
+@@ -303,7 +305,39 @@ export async function POST(
+         break;
+       }
+ 
+-      case "wf-05-propose":
++      case "wf-05-propose": {
++        const p = proposeInterviewSchema.safeParse(rawBody);
++        if (!p.success) {
++          return NextResponse.json(
++            { ok: false, error: "INVALID_INPUT", message: p.error.issues[0]?.message },
++            { status: 400 }
++          );
++        }
++        if (!(await verifyRecordOwnership(companyId, "application", p.data.application_id))) {
++          return NextResponse.json(
++            { ok: false, error: "NOT_FOUND", message: "Application not found in active company" },
++            { status: 404 }
++          );
++        }
++        const interviewerUserId = p.data.interviewer_user_id || null;
++        if (interviewerUserId && !(await isActiveCompanyMember(companyId, interviewerUserId))) {
++          return NextResponse.json(
++            {
++              ok: false,
++              error: "INVALID_INTERVIEWER",
++              message: "Choose an interviewer who is an active member of this company.",
++            },
++            { status: 400 }
++          );
++        }
++        validatedPayload = {
++          ...p.data,
++          interviewer_user_id: interviewerUserId,
++          company_id: companyId,
++        };
++        break;
++      }
++
+       case "wf-07-prepare":
+       case "wf-08-draft":
+       case "wf-10-start":
+diff --git a/src/lib/db/queries.ts b/src/lib/db/queries.ts
+index 41aa857..006b768 100644
+--- a/src/lib/db/queries.ts
++++ b/src/lib/db/queries.ts
+@@ -1173,6 +1173,18 @@ export async function verifyRecordOwnership(
+   }
+ }
+ 
++export async function isActiveCompanyMember(
++  companyId: string,
++  userId: string
++): Promise<boolean> {
++  const rows = await readQuery<{ user_id: string }>(
++    `SELECT user_id FROM operational.company_members
++     WHERE company_id = $1::uuid AND user_id = $2::uuid AND is_active = true`,
++    [companyId, userId]
++  );
++  return rows.length > 0;
++}
++
+ export async function verifyApproverMemberships(
+   companyId: string,
+   approverIds: string[],
+diff --git a/src/lib/validators/workflows.ts b/src/lib/validators/workflows.ts
+index ea6977c..b460456 100644
+--- a/src/lib/validators/workflows.ts
++++ b/src/lib/validators/workflows.ts
+@@ -169,6 +169,13 @@ export const applicationIdSchema = z.object({
+   application_id: uuidSchema,
+ });
+ 
++// WF-05 propose: the interviewer is optional. When it is omitted the
++// workflow falls back to the requisition department's manager.
++export const proposeInterviewSchema = z.object({
++  application_id: uuidSchema,
++  interviewer_user_id: uuidSchema.optional().nullable(),
++});
++
+ export const manageInterviewSchema = z
+   .object({
+     interview_id: uuidSchema,

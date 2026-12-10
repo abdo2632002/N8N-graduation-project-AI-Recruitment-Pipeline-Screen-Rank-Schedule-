@@ -169,6 +169,13 @@ export const applicationIdSchema = z.object({
   application_id: uuidSchema,
 });
 
+// WF-05 propose: the interviewer is optional. When it is omitted the
+// workflow falls back to the requisition department's manager.
+export const proposeInterviewSchema = z.object({
+  application_id: uuidSchema,
+  interviewer_user_id: uuidSchema.optional().nullable(),
+});
+
 export const manageInterviewSchema = z
   .object({
     interview_id: uuidSchema,

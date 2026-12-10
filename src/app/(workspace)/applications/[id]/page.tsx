@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { requirePageSession } from "@/lib/auth/session";
 import { getConfigStatus, isValidUuid } from "@/lib/config";
-import { getApplicationDetail } from "@/lib/db/queries";
+import { getApplicationDetail, getCompanyMembers } from "@/lib/db/queries";
 import { isHrOrAdmin, isRecruitingStaff } from "@/lib/auth/permissions";
 import { PageHeader, StatusChip } from "@/components/ui/Primitives";
 import { formatDate, formatDateTime } from "@/lib/format";
@@ -27,7 +27,10 @@ export default async function ApplicationDetailPage({
   if (!isValidUuid(id)) notFound();
 
   const session = await requirePageSession();
-  const detail = await getApplicationDetail(session.activeCompany.id, id);
+  const [detail, members] = await Promise.all([
+    getApplicationDetail(session.activeCompany.id, id),
+    getCompanyMembers(session.activeCompany.id),
+  ]);
   if (!detail) notFound();
 
   const {
@@ -88,6 +91,7 @@ export default async function ApplicationDetailPage({
         canRecruit={isRecruitingStaff(session.activeCompany.role)}
         canHr={isHrOrAdmin(session.activeCompany.role)}
         internalEnabled={cfg.internalTestsEnabled}
+        members={members.filter((m) => m.is_active)}
       />
 
       <div className="grid gap-6 lg:grid-cols-12">

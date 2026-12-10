@@ -6,7 +6,7 @@ import { Calendar, CheckCircle2, RefreshCw, Sparkles, XCircle } from "lucide-rea
 import { callWorkflowJson } from "@/lib/client/workflows";
 import { useApp } from "@/components/providers/AppProviders";
 import { WorkflowResultAlert } from "@/components/ui/Primitives";
-import type { ApplicationStage, WorkflowExecutionResult } from "@/types/domain";
+import type { ApplicationStage, MemberRecord, WorkflowExecutionResult } from "@/types/domain";
 
 export function ApplicationActionBar({
   applicationId,
@@ -15,6 +15,7 @@ export function ApplicationActionBar({
   canRecruit,
   canHr,
   internalEnabled,
+  members,
 }: {
   applicationId: string;
   stage: ApplicationStage;
@@ -22,10 +23,12 @@ export function ApplicationActionBar({
   canRecruit: boolean;
   canHr: boolean;
   internalEnabled: boolean;
+  members: MemberRecord[];
 }) {
   const router = useRouter();
   const { pushToast } = useApp();
   const [excludeReason, setExcludeReason] = useState("");
+  const [interviewerUserId, setInterviewerUserId] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<WorkflowExecutionResult | null>(null);
 
@@ -140,6 +143,21 @@ export function ApplicationActionBar({
 
         {/* WF-05 Propose Interview */}
         {canHr && ["shortlisted", "interview"].includes(stage) && (
+          <select
+            value={interviewerUserId}
+            onChange={(e) => setInterviewerUserId(e.target.value)}
+            className="input-base max-w-[16rem] text-xs"
+            title="Interviewer. Leave unset to use the department manager."
+          >
+            <option value="">Interviewer: department manager (default)</option>
+            {members.map((m) => (
+              <option key={m.user_id} value={m.user_id}>
+                {m.full_name || m.user_id} · {m.role}
+              </option>
+            ))}
+          </select>
+        )}
+        {canHr && ["shortlisted", "interview"].includes(stage) && (
           <button
             type="button"
             disabled={busy || !internalEnabled}
@@ -151,7 +169,12 @@ export function ApplicationActionBar({
             onClick={() =>
               runAction(
                 "wf-05-propose",
-                { application_id: applicationId },
+                {
+                  application_id: applicationId,
+                  ...(interviewerUserId
+                    ? { interviewer_user_id: interviewerUserId }
+                    : {}),
+                },
                 "Interview Proposal Sent (WF-05)"
               )
             }

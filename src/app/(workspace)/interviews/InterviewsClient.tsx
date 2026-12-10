@@ -19,6 +19,7 @@ import { formatDateTime } from "@/lib/format";
 import type {
   ApplicationDetailsRecord,
   InterviewRecord,
+  MemberRecord,
   WorkflowExecutionResult,
 } from "@/types/domain";
 
@@ -29,6 +30,7 @@ export function InterviewsClient({
   canRecruit,
   canHr,
   internalEnabled,
+  members,
 }: {
   interviews: InterviewRecord[];
   shortlistedApps: ApplicationDetailsRecord[];
@@ -36,12 +38,14 @@ export function InterviewsClient({
   canRecruit: boolean;
   canHr: boolean;
   internalEnabled: boolean;
+  members: MemberRecord[];
 }) {
   const router = useRouter();
   const { pushToast } = useApp();
   const [proposeAppId, setProposeAppId] = useState(
     shortlistedApps[0]?.application_id || ""
   );
+  const [interviewerUserId, setInterviewerUserId] = useState("");
   const [rescheduleTimes, setRescheduleTimes] = useState<Record<string, string>>({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -54,6 +58,7 @@ export function InterviewsClient({
     try {
       const res = await callWorkflowJson("wf-05-propose", {
         application_id: proposeAppId,
+        ...(interviewerUserId ? { interviewer_user_id: interviewerUserId } : {}),
       });
       setResult(res);
       pushToast({
@@ -141,9 +146,9 @@ export function InterviewsClient({
                 Propose Automated Interview Slot (WF-05)
               </h2>
               <p className="mt-1 text-xs text-slate-500">
-                The existing WF-05 API automatically queries Google Calendar FreeBusy
-                for the department manager and books the next available 60-minute slot
-                (staging calendar/recipient redirection applies).
+                WF-05 queries Google Calendar FreeBusy for the chosen interviewer and books
+                the next available 60-minute slot. Leave the interviewer unset to fall back
+                to the requisition department&apos;s manager (staging redirection applies).
               </p>
               <select
                 value={proposeAppId}
@@ -154,6 +159,18 @@ export function InterviewsClient({
                 {shortlistedApps.map((a) => (
                   <option key={a.application_id} value={a.application_id}>
                     {a.candidate_name} · {a.job_title} ({a.stage})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={interviewerUserId}
+                onChange={(e) => setInterviewerUserId(e.target.value)}
+                className="input-base mt-2 max-w-md"
+              >
+                <option value="">Interviewer: department manager (default)</option>
+                {members.map((m) => (
+                  <option key={m.user_id} value={m.user_id}>
+                    {m.full_name || m.user_id} · {m.role}
                   </option>
                 ))}
               </select>

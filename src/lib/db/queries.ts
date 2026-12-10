@@ -1173,6 +1173,18 @@ export async function verifyRecordOwnership(
   }
 }
 
+export async function isActiveCompanyMember(
+  companyId: string,
+  userId: string
+): Promise<boolean> {
+  const rows = await readQuery<{ user_id: string }>(
+    `SELECT user_id FROM operational.company_members
+     WHERE company_id = $1::uuid AND user_id = $2::uuid AND is_active = true`,
+    [companyId, userId]
+  );
+  return rows.length > 0;
+}
+
 export async function verifyApproverMemberships(
   companyId: string,
   approverIds: string[],

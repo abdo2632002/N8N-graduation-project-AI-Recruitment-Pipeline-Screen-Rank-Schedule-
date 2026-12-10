@@ -1,5 +1,5 @@
 import { requirePageSession } from "@/lib/auth/session";
-import { getApplications, getInterviews } from "@/lib/db/queries";
+import { getApplications, getCompanyMembers, getInterviews } from "@/lib/db/queries";
 import { isHrOrAdmin, isRecruitingStaff } from "@/lib/auth/permissions";
 import { getConfigStatus } from "@/lib/config";
 import { PageHeader } from "@/components/ui/Primitives";
@@ -9,9 +9,10 @@ export const dynamic = "force-dynamic";
 
 export default async function InterviewsPage() {
   const session = await requirePageSession();
-  const [interviews, allApps] = await Promise.all([
+  const [interviews, allApps, members] = await Promise.all([
     getInterviews(session.activeCompany.id),
     getApplications(session.activeCompany.id),
+    getCompanyMembers(session.activeCompany.id),
   ]);
 
   const shortlistedApps = allApps.filter((a) =>
@@ -32,6 +33,7 @@ export default async function InterviewsPage() {
         canRecruit={isRecruitingStaff(session.activeCompany.role)}
         canHr={isHrOrAdmin(session.activeCompany.role)}
         internalEnabled={cfg.internalTestsEnabled}
+        members={members.filter((m) => m.is_active)}
       />
     </div>
   );

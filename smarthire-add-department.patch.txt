@@ -1,0 +1,347 @@
+diff --git a/src/app/(workspace)/jobs/new/CreateRequisitionForm.tsx b/src/app/(workspace)/jobs/new/CreateRequisitionForm.tsx
+index 464115a..d0cd6c8 100644
+--- a/src/app/(workspace)/jobs/new/CreateRequisitionForm.tsx
++++ b/src/app/(workspace)/jobs/new/CreateRequisitionForm.tsx
+@@ -14,13 +14,19 @@ import type {
+ export function CreateRequisitionForm({
+   departments,
+   eligibleApprovers,
++  canManageDepartments = false,
+ }: {
+   departments: DepartmentRecord[];
+   eligibleApprovers: MemberRecord[];
++  canManageDepartments?: boolean;
+ }) {
+   const router = useRouter();
+   const { pushToast } = useApp();
+   const [departmentId, setDepartmentId] = useState(departments[0]?.id || "");
++  const [deptList, setDeptList] = useState<DepartmentRecord[]>(departments);
++  const [showNewDept, setShowNewDept] = useState(false);
++  const [newDeptName, setNewDeptName] = useState("");
++  const [deptBusy, setDeptBusy] = useState(false);
+   const [title, setTitle] = useState("");
+   const [description, setDescription] = useState("");
+   const [headcount, setHeadcount] = useState("1");
+@@ -41,6 +47,66 @@ export function CreateRequisitionForm({
+     );
+   }
+ 
++  async function handleCreateDepartment() {
++    const name = newDeptName.trim();
++    if (name.length < 2) {
++      pushToast({
++        tone: "warning",
++        title: "Name too short",
++        description: "A department name needs at least 2 characters.",
++      });
++      return;
++    }
++
++    setDeptBusy(true);
++    try {
++      const res = await fetch("/api/company/departments", {
++        method: "POST",
++        headers: { "Content-Type": "application/json" },
++        body: JSON.stringify({ name }),
++      });
++      const data = await res.json().catch(() => ({}));
++      if (!res.ok || !data.ok) {
++        pushToast({
++          tone: "error",
++          title: "Department not created",
++          description: data.message || "Try a different name.",
++        });
++        return;
++      }
++
++      const created = data.department as { id: string; name: string };
++      const record: DepartmentRecord = {
++        id: created.id,
++        company_id: data.companyId as string,
++        name: created.name,
++        description: null,
++        manager_user_id: null,
++        manager_name: null,
++        is_active: true,
++      };
++      setDeptList((prev) =>
++        [...prev, record].sort((a, b) => a.name.localeCompare(b.name))
++      );
++      setDepartmentId(created.id);
++      setNewDeptName("");
++      setShowNewDept(false);
++      pushToast({
++        tone: "success",
++        title: "Department added",
++        description: `${created.name} is selected for this requisition.`,
++      });
++    } catch {
++      pushToast({
++        tone: "error",
++        title: "Network error",
++        description: "Could not create the department.",
++      });
++    } finally {
++      setDeptBusy(false);
++    }
++  }
++
+   async function handleSubmit(e: React.FormEvent) {
+     e.preventDefault();
+     if (approverIds.length === 0) {
+@@ -94,9 +160,20 @@ export function CreateRequisitionForm({
+       <form onSubmit={handleSubmit} className="space-y-5">
+         <div className="grid gap-4 sm:grid-cols-2">
+           <div>
+-            <label htmlFor="department_id" className="mb-1 block text-sm font-medium">
+-              Department *
+-            </label>
++            <div className="mb-1 flex items-center justify-between gap-2">
++              <label htmlFor="department_id" className="text-sm font-medium">
++                Department *
++              </label>
++              {canManageDepartments && (
++                <button
++                  type="button"
++                  onClick={() => setShowNewDept((v) => !v)}
++                  className="text-xs font-medium text-teal-600 hover:underline dark:text-teal-400"
++                >
++                  {showNewDept ? "Cancel" : "+ New department"}
++                </button>
++              )}
++            </div>
+             <select
+               id="department_id"
+               required
+@@ -105,12 +182,45 @@ export function CreateRequisitionForm({
+               className="input-base"
+             >
+               <option value="">Select department…</option>
+-              {departments.map((d) => (
++              {deptList.map((d) => (
+                 <option key={d.id} value={d.id}>
+                   {d.name}
+                 </option>
+               ))}
+             </select>
++            {canManageDepartments && showNewDept && (
++              <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-navy-800 dark:bg-navy-950">
++                <div className="flex items-center gap-2">
++                  <input
++                    id="new_department_name"
++                    type="text"
++                    value={newDeptName}
++                    maxLength={80}
++                    onChange={(e) => setNewDeptName(e.target.value)}
++                    onKeyDown={(e) => {
++                      if (e.key === "Enter") {
++                        e.preventDefault();
++                        void handleCreateDepartment();
++                      }
++                    }}
++                    placeholder="e.g., Marketing"
++                    className="input-base"
++                    autoFocus
++                  />
++                  <button
++                    type="button"
++                    disabled={deptBusy}
++                    onClick={() => void handleCreateDepartment()}
++                    className="btn-primary whitespace-nowrap px-3 py-2 text-xs"
++                  >
++                    {deptBusy ? "Adding…" : "Add"}
++                  </button>
++                </div>
++                <p className="mt-1 text-[11px] text-slate-500">
++                  Created in the active company and selected here.
++                </p>
++              </div>
++            )}
+           </div>
+           <div>
+             <label htmlFor="title" className="mb-1 block text-sm font-medium">
+diff --git a/src/app/(workspace)/jobs/new/page.tsx b/src/app/(workspace)/jobs/new/page.tsx
+index eebc4b0..7b09fac 100644
+--- a/src/app/(workspace)/jobs/new/page.tsx
++++ b/src/app/(workspace)/jobs/new/page.tsx
+@@ -2,7 +2,11 @@ import Link from "next/link";
+ import { redirect } from "next/navigation";
+ import { ArrowLeft } from "lucide-react";
+ import { requirePageSession } from "@/lib/auth/session";
+-import { isRecruitingStaff, APPROVER_ROLES } from "@/lib/auth/permissions";
++import {
++  isRecruitingStaff,
++  isHrOrAdmin,
++  APPROVER_ROLES,
++} from "@/lib/auth/permissions";
+ import { getCompanyMembers, getDepartments } from "@/lib/db/queries";
+ import { PageHeader } from "@/components/ui/Primitives";
+ import { CreateRequisitionForm } from "@/app/(workspace)/jobs/new/CreateRequisitionForm";
+@@ -41,6 +45,7 @@ export default async function NewRequisitionPage() {
+       <CreateRequisitionForm
+         departments={departments}
+         eligibleApprovers={eligibleApprovers}
++        canManageDepartments={isHrOrAdmin(session.activeCompany.role)}
+       />
+     </div>
+   );
+diff --git a/src/app/api/company/departments/route.ts b/src/app/api/company/departments/route.ts
+new file mode 100644
+index 0000000..10e1015
+--- /dev/null
++++ b/src/app/api/company/departments/route.ts
+@@ -0,0 +1,154 @@
++import { NextResponse, type NextRequest } from "next/server";
++import { z } from "zod";
++import { AuthError, requireApiSession } from "@/lib/auth/session";
++import { isHrOrAdmin } from "@/lib/auth/permissions";
++import { DatabaseConfigError, DatabaseQueryError } from "@/lib/db/pool";
++import {
++  SupabaseAdminConfigError,
++  SupabaseAdminError,
++  adminInsert,
++  adminSelect,
++} from "@/lib/supabase/admin";
++
++const createDepartmentSchema = z.object({
++  name: z
++    .string()
++    .trim()
++    .min(2, "Department name must be at least 2 characters.")
++    .max(80, "Department name must be 80 characters or fewer."),
++});
++
++export async function POST(request: NextRequest) {
++  try {
++    // 1) Caller and company come ONLY from the server-verified session.
++    const session = await requireApiSession();
++    const companyId = session.activeCompany.id;
++
++    if (!isHrOrAdmin(session.activeCompany.role)) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "FORBIDDEN",
++          message: "Only a Company Admin or HR Manager can add departments.",
++        },
++        { status: 403 }
++      );
++    }
++
++    const body = await request.json().catch(() => null);
++    const parsed = createDepartmentSchema.safeParse(body);
++    if (!parsed.success) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "INVALID_INPUT",
++          message: parsed.error.issues[0]?.message || "Invalid department name.",
++        },
++        { status: 400 }
++      );
++    }
++
++    const name = parsed.data.name;
++
++    // 2) Duplicate names are per company (uq_departments_company_name); catch
++    //    case variants too so the select does not end up with two "Marketing".
++    const existing = await adminSelect<{ id: string }>(
++      "departments",
++      `company_id=eq.${companyId}&name=ilike.${encodeURIComponent(name)}&select=id&limit=1`,
++      { schema: "operational" }
++    );
++    if (existing.length > 0) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "DEPARTMENT_EXISTS",
++          message: `"${name}" already exists in ${session.activeCompany.name}.`,
++        },
++        { status: 409 }
++      );
++    }
++
++    // 3) Insert for the caller's active company. No manager is assigned here:
++    //    manager_user_id is what WF-05 uses as the interviewer.
++    const inserted = await adminInsert<Array<{ id: string; name: string }>>(
++      "departments",
++      { company_id: companyId, name, is_active: true },
++      { schema: "operational" }
++    );
++    const row = Array.isArray(inserted) ? inserted[0] : null;
++    if (!row?.id) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: "DEPARTMENT_INSERT_FAILED",
++          message: "The department was not created.",
++        },
++        { status: 502 }
++      );
++    }
++
++    return NextResponse.json(
++      {
++        ok: true,
++        companyId,
++        companyName: session.activeCompany.name,
++        department: { id: row.id, name: row.name },
++        message: `"${row.name}" was added to ${session.activeCompany.name}.`,
++      },
++      { status: 201, headers: { "Cache-Control": "no-store" } }
++    );
++  } catch (err) {
++    if (err instanceof AuthError) {
++      return NextResponse.json(
++        { ok: false, error: err.code, message: err.message },
++        { status: err.status }
++      );
++    }
++    if (err instanceof SupabaseAdminConfigError) {
++      return NextResponse.json(
++        {
++          ok: false,
++          error: err.code,
++          message: err.message,
++          action:
++            "Set SUPABASE_SERVICE_ROLE_KEY in .env.local and restart the dev server.",
++        },
++        { status: 503 }
++      );
++    }
++    if (err instanceof SupabaseAdminError) {
++      if (err.code === "23505" || err.status === 409) {
++        return NextResponse.json(
++          {
++            ok: false,
++            error: "DEPARTMENT_EXISTS",
++            message: "A department with that name already exists.",
++          },
++          { status: 409 }
++        );
++      }
++      return NextResponse.json(
++        { ok: false, error: err.code, message: err.message },
++        { status: err.status }
++      );
++    }
++    if (err instanceof DatabaseConfigError || err instanceof DatabaseQueryError) {
++      return NextResponse.json(
++        { ok: false, error: err.code, message: err.message },
++        { status: err.status }
++      );
++    }
++    console.error(
++      "Create department error:",
++      err instanceof Error ? err.name : "unknown"
++    );
++    return NextResponse.json(
++      {
++        ok: false,
++        error: "CREATE_DEPARTMENT_FAILED",
++        message: "Could not create the department.",
++      },
++      { status: 500 }
++    );
++  }
++}

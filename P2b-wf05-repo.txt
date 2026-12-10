@@ -1,0 +1,42 @@
+# P2 (WF-05 half) - Use the interviewer supplied on the propose call, fall back to the department manager.
+# Changes 3 nodes in n8n-workflows/WF-05-interview-scheduling.json: "A Validate" (accepts optional
+# interviewer_user_id), "Context" (interviewer = supplied active member, else department manager) and
+# "Raise No Interviewer" (error text covers both cases; code stays NO_DEPARTMENT_MANAGER).
+# Undo: git apply -R P2b-wf05-supplied-interviewer.patch  (or re-paste the "before" node text)
+# Live n8n is NOT changed by this file; paste the "after" node text from P2b-wf05-nodes-before-after.json.
+
+diff --git a/n8n-workflows/WF-05-interview-scheduling.json b/n8n-workflows/WF-05-interview-scheduling.json
+index 8a670a0..4fd8fc7 100644
+--- a/n8n-workflows/WF-05-interview-scheduling.json
++++ b/n8n-workflows/WF-05-interview-scheduling.json
+@@ -60,7 +60,7 @@
+         2240
+       ],
+       "parameters": {
+-        "jsCode": "const b = $input.first().json.body || {};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst must = (c, m) => { if (!c) throw new Error('INVALID_INPUT: ' + m); };\nconst uuid = (v, n) => { must(typeof v === 'string' && UUID.test(v), n); return v.toLowerCase(); };\nconst str = (v, n, min, max) => { must(typeof v === 'string', n); const s = v.trim(); must(s.length >= min && s.length <= max, n); return s; };\nconst optStr = (v, n, max) => { if (v === undefined || v === null || v === '') return null; return str(v, n, 1, max); };\nconst num = (v, n, min, max) => { must((typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')), n); const x = Number(v); must(Number.isFinite(x) && x >= min && x <= max, n); return x; };\nconst oneOf = (v, n, list) => { must(list.includes(v), n); return v; };\n\nreturn [{ json: { company_id: uuid(b.company_id, 'company_id'), application_id: uuid(b.application_id, 'application_id') } }];\n"
++        "jsCode": "const b = $input.first().json.body || {};\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst must = (c, m) => { if (!c) throw new Error('INVALID_INPUT: ' + m); };\nconst uuid = (v, n) => { must(typeof v === 'string' && UUID.test(v), n); return v.toLowerCase(); };\nconst str = (v, n, min, max) => { must(typeof v === 'string', n); const s = v.trim(); must(s.length >= min && s.length <= max, n); return s; };\nconst optStr = (v, n, max) => { if (v === undefined || v === null || v === '') return null; return str(v, n, 1, max); };\nconst num = (v, n, min, max) => { must((typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')), n); const x = Number(v); must(Number.isFinite(x) && x >= min && x <= max, n); return x; };\nconst oneOf = (v, n, list) => { must(list.includes(v), n); return v; };\n\nconst interviewer_user_id = (b.interviewer_user_id === undefined || b.interviewer_user_id === null || b.interviewer_user_id === '')\n  ? null\n  : uuid(b.interviewer_user_id, 'interviewer_user_id');\nreturn [{ json: { company_id: uuid(b.company_id, 'company_id'), application_id: uuid(b.application_id, 'application_id'), interviewer_user_id } }];\n"
+       }
+     },
+     {
+@@ -78,10 +78,10 @@
+       ],
+       "parameters": {
+         "operation": "executeQuery",
+-        "query": "select a.id as application_id, a.candidate_id, c.full_name, c.email as candidate_email, r.title,\n  d.manager_user_id as interviewer_id, operational.fn_user_email(a.company_id,d.manager_user_id) as interviewer_email\nfrom operational.applications a\njoin operational.candidates c on c.id = a.candidate_id and c.company_id = a.company_id\njoin operational.job_requisitions r on r.id = a.requisition_id and r.company_id = a.company_id\nleft join operational.departments d on d.id = r.department_id and d.company_id = r.company_id\nwhere a.id = $1::uuid and a.company_id = $2::uuid",
++        "query": "select a.id as application_id, a.candidate_id, c.full_name, c.email as candidate_email, r.title,\n  coalesce(m.user_id, d.manager_user_id) as interviewer_id,\n  operational.fn_user_email(a.company_id, coalesce(m.user_id, d.manager_user_id)) as interviewer_email\nfrom operational.applications a\njoin operational.candidates c on c.id = a.candidate_id and c.company_id = a.company_id\njoin operational.job_requisitions r on r.id = a.requisition_id and r.company_id = a.company_id\nleft join operational.departments d on d.id = r.department_id and d.company_id = r.company_id\nleft join operational.company_members m\n  on m.company_id = a.company_id and m.user_id = $3::uuid and m.is_active\nwhere a.id = $1::uuid and a.company_id = $2::uuid",
+         "options": {
+           "queryBatching": "independently",
+-          "queryReplacement": "={{ [$('A Validate').first().json.application_id, $('A Validate').first().json.company_id] }}"
++          "queryReplacement": "={{ [$('A Validate').first().json.application_id, $('A Validate').first().json.company_id, $('A Validate').first().json.interviewer_user_id] }}"
+         }
+       },
+       "credentials": {
+@@ -1018,7 +1018,7 @@
+         0
+       ],
+       "parameters": {
+-        "jsCode": "const ctx = $('Context').first().json;\nthrow new Error('NO_DEPARTMENT_MANAGER: no interviewer is set for requisition \"' + (ctx.title || '') + '\" because its department has no manager_user_id. Set a department manager in Settings > Departments before scheduling interviews.');\n"
++        "jsCode": "const ctx = $('Context').first().json;\nconst asked = $('A Validate').first().json.interviewer_user_id;\nconst msg = asked\n  ? 'the chosen interviewer is not an active member of this company.'\n  : 'no interviewer was chosen and the requisition department has no manager_user_id.';\nthrow new Error('NO_DEPARTMENT_MANAGER: ' + msg + ' Requisition \"' + (ctx.title || '') + '\". Choose an interviewer on the propose form, or set a department manager in Settings > Departments.');\n"
+       }
+     }
+   ],
