@@ -14,13 +14,23 @@ import type {
 export function CreateRequisitionForm({
   departments,
   eligibleApprovers,
+  teamMembers = [],
+  canManageDepartments = false,
 }: {
   departments: DepartmentRecord[];
   eligibleApprovers: MemberRecord[];
+  teamMembers?: MemberRecord[];
+  canManageDepartments?: boolean;
 }) {
   const router = useRouter();
   const { pushToast } = useApp();
   const [departmentId, setDepartmentId] = useState(departments[0]?.id || "");
+  const [deptList, setDeptList] = useState<DepartmentRecord[]>(departments);
+  const [showNewDept, setShowNewDept] = useState(false);
+  const [newDeptName, setNewDeptName] = useState("");
+  const [newDeptManagerId, setNewDeptManagerId] = useState("");
+  const [deptBusy, setDeptBusy] = useState(false);
+  const [managerBusy, setManagerBusy] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [headcount, setHeadcount] = useState("1");
@@ -39,6 +49,128 @@ export function CreateRequisitionForm({
         ? [...prev, uid]
         : prev
     );
+  }
+
+  const selectedDept = deptList.find((d) => d.id === departmentId) || null;
+
+  function memberLabel(m: MemberRecord) {
+    return m.full_name || `${m.role.replace(/_/g, " ")} ${m.user_id.slice(0, 8)}`;
+  }
+
+  async function handleSetManager(managerUserId: string | null) {
+    if (!departmentId) return;
+    setManagerBusy(true);
+    try {
+      const res = await fetch("/api/company/departments", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ departmentId, managerUserId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        pushToast({
+          tone: "error",
+          title: "Manager not saved",
+          description: data.message || "Try again.",
+        });
+        return;
+      }
+      const saved = data.department as {
+        id: string;
+        manager_user_id: string | null;
+        manager_name: string | null;
+      };
+      setDeptList((prev) =>
+        prev.map((x) =>
+          x.id === saved.id
+            ? {
+                ...x,
+                manager_user_id: saved.manager_user_id,
+                manager_name: saved.manager_name,
+              }
+            : x
+        )
+      );
+      pushToast({
+        tone: saved.manager_user_id ? "success" : "warning",
+        title: saved.manager_user_id ? "Manager saved" : "No manager set",
+        description: data.message,
+      });
+    } catch {
+      pushToast({
+        tone: "error",
+        title: "Network error",
+        description: "Could not save the manager.",
+      });
+    } finally {
+      setManagerBusy(false);
+    }
+  }
+
+  async function handleCreateDepartment() {
+    const name = newDeptName.trim();
+    if (name.length < 2) {
+      pushToast({
+        tone: "warning",
+        title: "Name too short",
+        description: "A department name needs at least 2 characters.",
+      });
+      return;
+    }
+
+    setDeptBusy(true);
+    try {
+      const res = await fetch("/api/company/departments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, managerUserId: newDeptManagerId || null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        pushToast({
+          tone: "error",
+          title: "Department not created",
+          description: data.message || "Try a different name.",
+        });
+        return;
+      }
+
+      const created = data.department as {
+        id: string;
+        name: string;
+        manager_user_id: string | null;
+        manager_name: string | null;
+      };
+      const record: DepartmentRecord = {
+        id: created.id,
+        company_id: data.companyId as string,
+        name: created.name,
+        description: null,
+        manager_user_id: created.manager_user_id,
+        manager_name: created.manager_name,
+        is_active: true,
+      };
+      setDeptList((prev) =>
+        [...prev, record].sort((a, b) => a.name.localeCompare(b.name))
+      );
+      setDepartmentId(created.id);
+      setNewDeptName("");
+      setNewDeptManagerId("");
+      setShowNewDept(false);
+      pushToast({
+        tone: created.manager_user_id ? "success" : "warning",
+        title: created.manager_user_id ? "Department added" : "Department added without a manager",
+        description: data.message || `${created.name} is selected for this requisition.`,
+      });
+    } catch {
+      pushToast({
+        tone: "error",
+        title: "Network error",
+        description: "Could not create the department.",
+      });
+    } finally {
+      setDeptBusy(false);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -94,9 +226,20 @@ export function CreateRequisitionForm({
       <form onSubmit={handleSubmit} className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label htmlFor="department_id" className="mb-1 block text-sm font-medium">
-              Department *
-            </label>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label htmlFor="department_id" className="text-sm font-medium">
+                Department *
+              </label>
+              {canManageDepartments && (
+                <button
+                  type="button"
+                  onClick={() => setShowNewDept((v) => !v)}
+                  className="text-xs font-medium text-teal-600 hover:underline dark:text-teal-400"
+                >
+                  {showNewDept ? "Cancel" : "+ New department"}
+                </button>
+              )}
+            </div>
             <select
               id="department_id"
               required
@@ -105,12 +248,95 @@ export function CreateRequisitionForm({
               className="input-base"
             >
               <option value="">Select department…</option>
-              {departments.map((d) => (
+              {deptList.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
                 </option>
               ))}
             </select>
+            {canManageDepartments && !showNewDept && (
+              <div className="mt-2">
+                <label
+                  htmlFor="dept_manager"
+                  className="mb-1 block text-[11px] font-medium text-slate-500"
+                >
+                  Manager (used as the interviewer for WF-05)
+                </label>
+                <select
+                  id="dept_manager"
+                  value={selectedDept?.manager_user_id || ""}
+                  disabled={managerBusy || !departmentId}
+                  onChange={(e) => void handleSetManager(e.target.value || null)}
+                  className="input-base text-xs"
+                >
+                  <option value="">No manager — interviews cannot be scheduled</option>
+                  {teamMembers.map((m) => (
+                    <option key={m.user_id} value={m.user_id}>
+                      {memberLabel(m)}
+                    </option>
+                  ))}
+                </select>
+                {departmentId && !selectedDept?.manager_user_id && (
+                  <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
+                    Without a manager WF-05 will refuse to schedule interviews for
+                    requisitions in this department.
+                  </p>
+                )}
+              </div>
+            )}
+            {canManageDepartments && showNewDept && (
+              <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-navy-800 dark:bg-navy-950">
+                <div className="flex items-center gap-2">
+                  <input
+                    id="new_department_name"
+                    type="text"
+                    value={newDeptName}
+                    maxLength={80}
+                    onChange={(e) => setNewDeptName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleCreateDepartment();
+                      }
+                    }}
+                    placeholder="e.g., Marketing"
+                    className="input-base"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    disabled={deptBusy}
+                    onClick={() => void handleCreateDepartment()}
+                    className="btn-primary whitespace-nowrap px-3 py-2 text-xs"
+                  >
+                    {deptBusy ? "Adding…" : "Add"}
+                  </button>
+                </div>
+                <label
+                  htmlFor="new_department_manager"
+                  className="mt-2 block text-[11px] font-medium text-slate-500"
+                >
+                  Department manager (used as the interviewer for WF-05)
+                </label>
+                <select
+                  id="new_department_manager"
+                  value={newDeptManagerId}
+                  onChange={(e) => setNewDeptManagerId(e.target.value)}
+                  className="input-base text-xs"
+                >
+                  <option value="">No manager — interviews cannot be scheduled</option>
+                  {teamMembers.map((m) => (
+                    <option key={m.user_id} value={m.user_id}>
+                      {memberLabel(m)}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Optional, but WF-05 needs it to schedule interviews. Created in the active
+                  company and selected here.
+                </p>
+              </div>
+            )}
           </div>
           <div>
             <label htmlFor="title" className="mb-1 block text-sm font-medium">
